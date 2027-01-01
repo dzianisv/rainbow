@@ -169,6 +169,7 @@ jobs:
           # import graph (wallet derivation) reaches that store; the build
           # workflows use the same committed fixture as their fallback.
           if [ ! -f src/features/network/constants/networks.json ]; then
+            mkdir -p src/features/network/constants
             cp src/features/network/__fixtures__/networks.json src/features/network/constants/networks.json
           fi
 
