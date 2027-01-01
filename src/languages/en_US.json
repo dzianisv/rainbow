@@ -2636,8 +2636,10 @@
       },
       "pairing_error_alert": {
         "title": "Error Connecting",
-        "body": "Please try again, if issues persist close the app and try again"
-      }
+        "body": "Please try again, if issues persist close the app and try again",
+        "cancel": "Cancel"
+      },
+      "share_diagnostics": "Share diagnostics"
     },
     "wallet": {
       "action": {

@@ -5,6 +5,7 @@ import { type Source } from 'react-native-fast-image';
 
 import ledgerNanoEthApp from '@/assets/ledger-nano-eth-app.png';
 import ledgerNanoUnlock from '@/assets/ledger-nano-unlock.png';
+import { ButtonPressAnimation } from '@/components/animations/ButtonPressAnimation';
 import { ImgixImage } from '@/components/images';
 import { Box, Inset, Stack, Text } from '@/design-system';
 import useDimensions from '@/hooks/useDimensions';
@@ -15,7 +16,8 @@ import { type RootStackParamList } from '@/navigation/types';
 
 import { Layout } from '../components/Layout';
 import { useLedgerConnect } from '../hooks/useLedgerConnect';
-import { LEDGER_ERROR_CODES } from '../utils/ledger';
+import { isLedgerUsbDeviceId, LEDGER_ERROR_CODES } from '../utils/ledger';
+import { shareLedgerDiagnostics } from '../utils/shareLedgerDiagnostics';
 import { TRANSLATIONS } from './constants';
 
 const IMAGE_ASPECT_RATIO = 1.547;
@@ -65,6 +67,11 @@ export const PairHardwareWalletErrorSheet = () => {
             <Text align="center" color="labelTertiary" weight="semibold" size="15pt / 135%">
               {i18n.t(TRANSLATIONS.open_eth_app_description)}
             </Text>
+            <ButtonPressAnimation onPress={() => shareLedgerDiagnostics(isLedgerUsbDeviceId(params?.deviceId || '') ? 'usb' : 'ble')} scaleTo={0.9}>
+              <Text align="center" color="blue" weight="semibold" size="15pt / 135%">
+                {i18n.t(TRANSLATIONS.share_diagnostics)}
+              </Text>
+            </ButtonPressAnimation>
           </Stack>
         </Stack>
       </Inset>

@@ -98,6 +98,21 @@ jobs:
               echo "${key}=${val}" >> .env
             fi
           done
+          # Fork Sentry DSN (Den's own Sentry org, project rainbow-fork) —
+          # written as SENTRY_ENDPOINT, the env name src/logger/sentry.ts
+          # already reads for its DSN. This is the ONLY source of a Sentry
+          # DSN in fork builds (.env.example carries none), so nothing is
+          # ever sent to Rainbow's Sentry from a fork build. Absent secret
+          # => no line => SDK inert, pairing failures are only available
+          # via the in-app Share-diagnostics export.
+          if [ -n "${SENTRY_DSN_FORK:-}" ]; then
+            echo "SENTRY_ENDPOINT=${SENTRY_DSN_FORK}" >> .env
+            echo "Sentry: fork DSN configured for this build"
+          else
+            echo "::warning::SENTRY_DSN_FORK secret not set — Sentry reporting disabled in this build"
+          fi
+        env:
+          SENTRY_DSN_FORK: ${{ secrets.SENTRY_DSN_FORK }}
 
       - name: Install JS dependencies
         run: yarn install --immutable
@@ -228,7 +243,36 @@ jobs:
             transport's native module.
           - **Bluetooth (BLE) pairing is unchanged.**
 
-          ### Fixed in this release — "Finish importing" hang on USB pairing
+          ### New in this release — pairing diagnostics (automatic + one-tap)
+          If pairing fails on a real phone there is no adb/logcat to debug
+          with, so the app now records its own pairing log and reports it:
+          - A ring-buffer diagnostics log (last 500 entries, persisted
+            across app restarts) records every pairing/USB event visible
+            to the JS layer: transport open/close (USB vs Bluetooth),
+            device-found and listen outcomes, USB permission outcomes,
+            and every connection-check attempt with its outcome code and
+            duration. No secrets are logged — only device ids, derivation
+            paths and error names/messages.
+          - **Automatic reporting:** on any pairing failure the app sends
+            a Sentry event (ring buffer attached, tagged with transport
+            type and outcome code) to the fork's OWN Sentry project
+            (Den's org, project `rainbow-fork`). Nothing is sent to
+            Rainbow's Sentry — fork builds only ever receive a DSN from
+            the fork's CI secret, and with no DSN configured the SDK is
+            inert. Successes are not reported.
+          - **One-tap manual export:** "Share diagnostics" in the pairing
+            error alert, on the pairing error sheet, and on the pair-intro
+            sheet shares the same log as a plain-text file (build, OS and
+            device header included) — the no-network fallback.
+          - Fixed in .11 (found by this fork's automated fake-device
+            tests): the USB sentinel id was misclassified during import
+            and could have created a software wallet instead of the
+            Ledger's account; USB imports now classify as hardware
+            wallets, with regression tests at both test layers.
+          Native-level detail (raw APDU hex, logcat tag SHIDDevice) still
+          requires adb and is not part of the in-app log.
+
+          ### Fixed in .10 — "Finish importing" hang on USB pairing
           Field report on v2.0.53-ledger-usb.9 (Pixel 9a + Nano S Plus): USB
           pairing reached the final "Enable blind signing" sheet, but
           pressing **Finish importing** did nothing — no spinner, no error.
@@ -301,6 +345,10 @@ jobs:
              on the Ledger over the cable.
           6. Sanity check: unplug/replug mid-flow (the error sheet should
              recover), and confirm BLE pairing with a Nano X still works.
+          7. If pairing fails anywhere: wait a few seconds (the failure is
+             reported automatically to the fork's Sentry project), or tap
+             **Share diagnostics** in the error alert / error sheet / pair
+             intro sheet and send the .txt file — no computer needed.
 
           Not affiliated with Rainbow or Ledger. Built from the fork branch
           `feat/ledger-usb-android`.

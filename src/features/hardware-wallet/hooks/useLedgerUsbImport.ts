@@ -7,6 +7,7 @@ import TransportHID from '@ledgerhq/react-native-hid';
 import { logger, RainbowError } from '@/logger';
 
 import { LEDGER_ERROR_CODES, ledgerErrorHandler, LEDGER_USB_DEVICE_ID } from '../utils/ledger';
+import { logLedgerDiagnostic, serializeErrorForDiagnostics } from '../utils/ledgerDiagnostics';
 
 /**
  * React hook for finding a Ledger connected over USB (Android only).
@@ -44,6 +45,7 @@ export function useLedgerUsbImport({
 
   const handlePairSuccess = useCallback(() => {
     logger.debug('[useLedgerUsbImport]: Pairing Success', {});
+    logLedgerDiagnostic('hid_device_found', `deviceId=${LEDGER_USB_DEVICE_ID}`);
     successCallback?.(LEDGER_USB_DEVICE_ID);
     handleCleanUp();
   }, [handleCleanUp, successCallback]);
@@ -52,14 +54,17 @@ export function useLedgerUsbImport({
     if (!enabled || Platform.OS !== 'android') return;
 
     logger.debug('[useLedgerUsbImport]: init device polling', {});
+    logLedgerDiagnostic('hid_listen_start');
 
     try {
       listener.current = TransportHID.listen({
         complete: () => {
           logger.debug('[useLedgerUsbImport]: TransportHID.listen complete', {});
+          logLedgerDiagnostic('hid_listen_complete');
         },
         error: (error: Error) => {
           logger.error(new RainbowError('[useLedgerUsbImport]: Error Pairing'), { errorMessage: error.message });
+          logLedgerDiagnostic('hid_listen_error', `error=${serializeErrorForDiagnostics(error)}`);
           handlePairError(error);
         },
         next: (e: { type: string }) => {
@@ -71,6 +76,7 @@ export function useLedgerUsbImport({
       });
     } catch (e) {
       logger.error(new RainbowError('[useLedgerUsbImport]: Error Pairing'), { errorMessage: (e as Error).message });
+      logLedgerDiagnostic('hid_listen_error', `error=${serializeErrorForDiagnostics(e)}`);
       handlePairError(e as Error);
     }
 

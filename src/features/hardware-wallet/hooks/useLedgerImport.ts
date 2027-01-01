@@ -12,6 +12,7 @@ import {
 import { logger, RainbowError } from '@/logger';
 
 import { ledgerErrorHandler, type LEDGER_ERROR_CODES } from '../utils/ledger';
+import { logLedgerDiagnostic, serializeErrorForDiagnostics } from '../utils/ledgerDiagnostics';
 
 /**
  * React hook used for checking connecting to a ledger device for the first time
@@ -40,6 +41,7 @@ export function useLedgerImport({
       logger.error(new RainbowError('[useLedgerImport]: Pairing Error'), {
         error,
       });
+      logLedgerDiagnostic('ble_listen_error', `error=${serializeErrorForDiagnostics(error)}`);
       errorCallback?.(ledgerErrorHandler(error));
     },
     [errorCallback]
@@ -51,6 +53,7 @@ export function useLedgerImport({
   const handlePairSuccess = useCallback(
     (deviceId: string) => {
       logger.debug('[useLedgerImport]: Pairing Success', {});
+      logLedgerDiagnostic('ble_device_found', `deviceId=${deviceId}`);
       successCallback?.(deviceId);
       handleCleanUp();
     },

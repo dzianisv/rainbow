@@ -19,7 +19,9 @@ import { openInBrowser } from '@/utils/openInBrowser';
 import { ActionButton } from '../components/ActionButton';
 import { Layout } from '../components/Layout';
 import { ledgerImportDeviceIdAtom } from '../state/pairHardwareWalletState';
-import { checkLedgerConnection, closeLedgerTransport, LEDGER_ERROR_CODES, openLedgerTransport } from '../utils/ledger';
+import { checkLedgerConnection, closeLedgerTransport, isLedgerUsbDeviceId, LEDGER_ERROR_CODES, openLedgerTransport } from '../utils/ledger';
+import { logLedgerDiagnostic } from '../utils/ledgerDiagnostics';
+import { shareLedgerDiagnostics } from '../utils/shareLedgerDiagnostics';
 import { TRANSLATIONS } from './constants';
 
 const NUMBER_BOX_SIZE = 28;
@@ -124,6 +126,7 @@ export function PairHardwareWalletSigningSheet() {
 
   const successCallback = useCallback(
     (deviceId: string) => {
+      logLedgerDiagnostic('finish_success', `deviceId=${deviceId}`);
       // The import itself is pure software; release the pairing transport
       // (a no-op for BLE, whose transports are cached by the BLE layer).
       closeLedgerTransport(transportRef.current);
@@ -134,8 +137,17 @@ export function PairHardwareWalletSigningSheet() {
   );
 
   const showPairingErrorAlert = useCallback(() => {
-    Alert.alert(i18n.t(TRANSLATIONS.pairing_error_alert.title), i18n.t(TRANSLATIONS.pairing_error_alert.body));
-  }, []);
+    logLedgerDiagnostic('finish_error_alert', `deviceId=${deviceId}`);
+    Alert.alert(i18n.t(TRANSLATIONS.pairing_error_alert.title), i18n.t(TRANSLATIONS.pairing_error_alert.body), [
+      { text: i18n.t(TRANSLATIONS.pairing_error_alert.cancel), style: 'cancel' },
+      {
+        text: i18n.t(TRANSLATIONS.share_diagnostics),
+        onPress: () => {
+          void shareLedgerDiagnostics(isLedgerUsbDeviceId(deviceId) ? 'usb' : 'ble');
+        },
+      },
+    ]);
+  }, [deviceId]);
 
   const errorCallback = useCallback(
     async (errorType: LEDGER_ERROR_CODES) => {
@@ -173,6 +185,7 @@ export function PairHardwareWalletSigningSheet() {
   );
 
   const handleButtonPress = useCallback(async (): Promise<void> => {
+    logLedgerDiagnostic('finish_press', `deviceId=${deviceId}`);
     try {
       const transport = await openLedgerTransport(deviceId);
       transportRef.current = transport;

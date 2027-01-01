@@ -5,6 +5,8 @@ import type Transport from '@ledgerhq/hw-transport';
 import TransportHID from '@ledgerhq/react-native-hid';
 import TransportBLE from '@ledgerhq/react-native-hw-transport-ble';
 
+import { logLedgerDiagnostic, serializeErrorForDiagnostics } from '@/features/hardware-wallet/utils/ledgerDiagnostics';
+import { reportLedgerPairingFailure } from '@/features/hardware-wallet/utils/ledgerSentry';
 import { LEDGER_USB_DEVICE_ID } from '@/features/wallet/core/walletDerivation';
 import { getHdPath, WalletLibraryType } from '@/features/wallet/core/walletLibrary';
 import { time } from '@/framework/core/utils/time';
@@ -41,8 +43,10 @@ const closeHidTransport = async (transport: Transport): Promise<void> => {
   }
   try {
     await transport.close();
-  } catch {
+    logLedgerDiagnostic('transport_close', 'kind=hid result=ok');
+  } catch (e) {
     // Best effort: the device may already be unplugged.
+    logLedgerDiagnostic('transport_close', `kind=hid result=error error=${serializeErrorForDiagnostics(e)}`);
   }
 };
 
@@ -70,13 +74,34 @@ export const openLedgerTransport = async (deviceId: string): Promise<Transport> 
     if (Platform.OS !== 'android') {
       throw new RainbowError('[ledger]: USB Ledger connections are only supported on Android');
     }
-    if (currentHidTransport) {
-      await closeHidTransport(currentHidTransport);
+    logLedgerDiagnostic('transport_open_start', `kind=hid deviceId=${deviceId}`);
+    try {
+      if (currentHidTransport) {
+        await closeHidTransport(currentHidTransport);
+      }
+      currentHidTransport = await TransportHID.create();
+    } catch (e) {
+      // The Android USB permission flow is native-side; its outcome is
+      // JS-visible only here, as create() resolving (granted) or rejecting
+      // (denied / device gone) — record which one happened.
+      const isPermissionDenial = e instanceof Error && e.message.includes('Permission denied');
+      logLedgerDiagnostic(isPermissionDenial ? 'usb_permission_denied' : 'transport_open_error', `kind=hid error=${serializeErrorForDiagnostics(e)}`);
+      reportLedgerPairingFailure({ code: 'transport_open_error', error: e, deviceId, transportKind: 'hid' });
+      throw e;
     }
-    currentHidTransport = await TransportHID.create();
+    logLedgerDiagnostic('transport_open_ok', 'kind=hid');
     return currentHidTransport;
   }
-  return TransportBLE.open(deviceId);
+  logLedgerDiagnostic('transport_open_start', `kind=ble deviceId=${deviceId}`);
+  try {
+    const transport = await TransportBLE.open(deviceId);
+    logLedgerDiagnostic('transport_open_ok', 'kind=ble');
+    return transport;
+  } catch (e) {
+    logLedgerDiagnostic('transport_open_error', `kind=ble error=${serializeErrorForDiagnostics(e)}`);
+    reportLedgerPairingFailure({ code: 'transport_open_error', error: e, deviceId, transportKind: 'ble' });
+    throw e;
+  }
 };
 
 /**
@@ -137,6 +162,8 @@ export const checkLedgerConnection = async ({
 }) => {
   const ethApp = new AppEth(transport);
   const path = getHdPath({ type: WalletLibraryType.ledger, index: 1 });
+  const checkStartedAt = Date.now();
+  logLedgerDiagnostic('check_start', `deviceId=${deviceId} path=${path}`);
   // The HID transport's exchange has no deadline at the JS layer, so a
   // device that never answers (e.g. the APDU went to the wrong USB
   // interface) leaves this promise — and the caller's UI — pending forever.
@@ -144,11 +171,23 @@ export const checkLedgerConnection = async ({
   // error callback, as a disconnect, instead of silently hanging.
   withTimeout(ethApp.getAddress(path), LEDGER_CONNECTION_CHECK_TIMEOUT_MS, LEDGER_CONNECTION_TIMEOUT_MESSAGE)
     .then(() => {
+      logLedgerDiagnostic('check_success', `durationMs=${Date.now() - checkStartedAt}`);
       logger.debug(`[ledger]: ledger is ready`, {});
       successCallback?.(deviceId);
     })
     .catch(async e => {
-      const errorType = e?.message === LEDGER_CONNECTION_TIMEOUT_MESSAGE ? LEDGER_ERROR_CODES.DISCONNECTED : ledgerErrorHandler(e);
+      const isTimeout = e?.message === LEDGER_CONNECTION_TIMEOUT_MESSAGE;
+      const errorType = isTimeout ? LEDGER_ERROR_CODES.DISCONNECTED : ledgerErrorHandler(e);
+      logLedgerDiagnostic(
+        isTimeout ? 'check_timeout' : 'check_error',
+        `code=${errorType} durationMs=${Date.now() - checkStartedAt} error=${serializeErrorForDiagnostics(e)}`
+      );
+      reportLedgerPairingFailure({
+        code: errorType,
+        error: e,
+        deviceId,
+        transportKind: isLedgerUsbDeviceId(deviceId) ? 'hid' : 'ble',
+      });
       logger.warn('[ledger] - ledger is not ready', {
         errorType: errorType,
         error: e,

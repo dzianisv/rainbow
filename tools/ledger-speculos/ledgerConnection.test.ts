@@ -27,6 +27,7 @@ import { Platform } from 'react-native';
 import { describe, expect, it, vi } from 'vitest';
 
 import { checkLedgerConnection, LEDGER_ERROR_CODES } from '@/features/hardware-wallet/utils/ledger';
+import { clearLedgerDiagnostics, getLedgerDiagnostics } from '@/features/hardware-wallet/utils/ledgerDiagnostics';
 import { identifyWalletType, LEDGER_USB_DEVICE_ID } from '@/features/wallet/core/walletDerivation';
 import { EthereumWalletType } from '@/helpers/walletTypes';
 import { deriveAccountFromWalletInput } from '@/utils/wallet';
@@ -39,6 +40,45 @@ vi.mock('@ledgerhq/react-native-hid', () => ({
 }));
 vi.mock('@ledgerhq/react-native-hw-transport-ble', () => ({
   default: { open: vi.fn(), listen: vi.fn(() => ({ unsubscribe: vi.fn() })) },
+}));
+
+// The diagnostics/Sentry reporting path (ledgerDiagnostics + ledgerSentry,
+// pulled in by ledger.ts) reads device info, the fork DSN env value and
+// MMKV. Mock all three: the Sentry mock CAPTURES events instead of sending
+// them, and the DSN is a syntactically valid but non-routable example so
+// the reporting gate (isLedgerSentryConfigured) is open for the test.
+const mockCaptureException = vi.hoisted(() => vi.fn());
+vi.mock('@sentry/react-native', () => ({
+  captureException: mockCaptureException,
+}));
+vi.mock('react-native-dotenv', () => ({
+  SENTRY_ENDPOINT: 'https://public@example.ingest.sentry.io/1',
+  ENABLE_DEV_MODE: undefined,
+  IS_TESTING: undefined,
+  RPC_PROXY_API_KEY_PROD: undefined,
+  RPC_PROXY_BASE_URL_PROD: undefined,
+}));
+vi.mock('react-native-device-info', () => ({
+  default: {
+    getVersion: () => '2.0.53',
+    getBuildNumber: () => '333',
+    getSystemVersion: () => '15',
+    getBrand: () => 'Google',
+    getModel: () => 'Pixel 9a',
+    getManufacturerSync: () => 'Google',
+    getUniqueId: async () => 'test-device',
+    getDeviceId: () => 'tokay',
+    hasNotch: () => false,
+    isEmulator: async () => false,
+  },
+}));
+const diagnosticsStore = vi.hoisted(() => new Map<string, string>());
+vi.mock('react-native-mmkv', () => ({
+  createMMKV: () => ({
+    set: (key: string, value: string) => diagnosticsStore.set(key, value),
+    getString: (key: string) => diagnosticsStore.get(key),
+    remove: (key: string) => diagnosticsStore.delete(key),
+  }),
 }));
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -127,6 +167,48 @@ describe.skipIf(!ENABLED)('checkLedgerConnection against Speculos-recorded APDUs
     expect(transport.requests).toEqual(['e002000015058000002c8000003c800000000000000000000000']);
     // The sentinel-as-mnemonic software-wallet address must never appear.
     expect(derived.address).not.toBe('0x047c25479771fe5c9f7f8c5e5a58f1619fa5e58a');
+  }, 30_000);
+
+  // NOTE: this test intentionally runs BEFORE the blackhole-timeout test
+  // below: both produce a hid:disconnected Sentry fingerprint, and the
+  // reporter throttles repeats of a fingerprint for 5 minutes. This test
+  // asserts the capture; the blackhole test asserts only the outcome code.
+  it('auto-reports a forced DISCONNECTED failure to Sentry with the diagnostics buffer attached', async () => {
+    clearLedgerDiagnostics();
+    const callsBefore = mockCaptureException.mock.calls.length;
+    const disconnected = new Error('device gone');
+    disconnected.name = 'DisconnectedDevice';
+    const transport = new FakeTransport(async () => {
+      throw disconnected;
+    });
+
+    const result = await runCheck(transport);
+
+    expect(result).toEqual({ ok: false, errorType: LEDGER_ERROR_CODES.DISCONNECTED });
+
+    // The failure landed in the ring buffer with its outcome code.
+    const entries = getLedgerDiagnostics();
+    const checkError = entries.find(e => e.event === 'check_error');
+    expect(checkError?.detail).toContain('code=disconnected');
+
+    // And exactly one Sentry event was captured for it, carrying the
+    // tags/context and the ring-buffer entries as extra data. The mock
+    // replaces the real SDK — nothing is sent anywhere from tests.
+    expect(mockCaptureException.mock.calls.length).toBe(callsBefore + 1);
+    const [exception, captureContext] = mockCaptureException.mock.calls[callsBefore] as [
+      Error,
+      {
+        tags: Record<string, string>;
+        contexts: { ledger_pairing: Record<string, string> };
+        extra: { ledgerDiagnostics: string };
+      },
+    ];
+    expect(exception).toBe(disconnected);
+    expect(captureContext.tags.ledger_transport).toBe('hid');
+    expect(captureContext.tags.ledger_outcome).toBe('disconnected');
+    expect(captureContext.contexts.ledger_pairing.outcomeCode).toBe('disconnected');
+    expect(captureContext.extra.ledgerDiagnostics).toContain('check_error');
+    expect(captureContext.extra.ledgerDiagnostics).toContain('code=disconnected');
   }, 30_000);
 
   it('fails as DISCONNECTED within the timeout bound when the device never answers (.9 regression)', async () => {

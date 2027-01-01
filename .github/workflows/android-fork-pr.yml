@@ -96,6 +96,18 @@ jobs:
               echo "${key}=${val}" >> .env
             fi
           done
+          # Fork Sentry DSN (Den's own org, project rainbow-fork) — written
+          # as SENTRY_ENDPOINT, the env name src/logger/sentry.ts already
+          # reads. Absent secret => no line => Sentry stays inert and the
+          # in-app Share-diagnostics export is the only reporting path.
+          if [ -n "${SENTRY_DSN_FORK:-}" ]; then
+            echo "SENTRY_ENDPOINT=${SENTRY_DSN_FORK}" >> .env
+            echo "Sentry: fork DSN configured for this build"
+          else
+            echo "::warning::SENTRY_DSN_FORK secret not set — Sentry reporting disabled in this build"
+          fi
+        env:
+          SENTRY_DSN_FORK: ${{ secrets.SENTRY_DSN_FORK }}
 
       - name: Install JS dependencies
         run: yarn install --immutable
