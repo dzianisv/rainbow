@@ -162,13 +162,29 @@ jobs:
       - name: Install JS dependencies
         run: yarn install --immutable
 
-      - name: Provide networks.json (generated file; fixture copy)
+      - name: Generate sources (GraphQL codegen + networks.json)
         run: |
-          # backendNetworksStore imports constants/networks.json, which is
-          # generated at build time and not committed. The deeper Layer-1b
-          # import graph (wallet derivation) reaches that store; the build
-          # workflows use the same committed fixture as their fallback.
-          if [ ! -f src/features/network/constants/networks.json ]; then
+          set -euo pipefail
+          # The deeper Layer-1b import graph (wallet derivation via
+          # handlers/web3) reaches generated modules: src/graphql/
+          # __generated__/* and features/network/constants/networks.json,
+          # neither committed. Generate them exactly like the build
+          # workflows do (codegen with retries; networks fixture fallback).
+          yarn graphql-codegen:install
+          for attempt in 1 2 3 4 5; do
+            if (cd src/graphql && yarn codegen); then
+              echo "codegen succeeded on attempt $attempt"
+              break
+            fi
+            if [ "$attempt" = "5" ]; then
+              echo "::error::codegen failed after 5 attempts"
+              exit 1
+            fi
+            echo "::warning::codegen attempt $attempt failed; retrying in 90s"
+            sleep 90
+          done
+          if ! yarn fetch:networks; then
+            echo "::warning::fetch:networks failed; using committed fixture as networks.json"
             mkdir -p src/features/network/constants
             cp src/features/network/__fixtures__/networks.json src/features/network/constants/networks.json
           fi
