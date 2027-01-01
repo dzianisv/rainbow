@@ -199,35 +199,64 @@ class Driver:
         return adb("logcat", "-d", check=False)
 
 
+FAKE_ADDRESS = "9858effd232b4033e47d90003d41ec34ecaeda94"
+SENTINEL_SOFTWARE_ADDRESS = "047c25479771fe5c9f7f8c5e5a58f1619fa5e58a"
+
+
+def storage_contains(needles: list[str]) -> dict[str, bool]:
+    """Search the app's private files (debug build → run-as works) for
+    byte strings, case-insensitively. Returns per-needle found flags."""
+    found = {n: False for n in needles}
+    listing = adb(
+        "shell", "run-as", PACKAGE, "ls", "-R", "files", check=False
+    )
+    if "not debuggable" in listing or "unknown package" in listing:
+        print(f"[drive] run-as unavailable: {listing.strip()!r}", flush=True)
+        return found
+    paths = []
+    current = ""
+    for line in listing.splitlines():
+        line = line.strip()
+        if line.endswith(":"):
+            current = line[:-1]
+        elif line:
+            paths.append(f"{current}/{line}" if current else f"files/{line}")
+    for path in paths:
+        if not path.startswith("files/"):
+            continue
+        proc = subprocess.run(
+            ["adb", "exec-out", "run-as", PACKAGE, "cat", path],
+            capture_output=True,
+        )
+        blob = proc.stdout.lower()
+        for needle in needles:
+            if needle.encode() in blob:
+                found[needle] = True
+    return found
+
+
 def finish_and_assert(driver: "Driver") -> int:
-    """Assert the import actually completed, on production evidence:
-    the '[ledger]: ledger is ready' logcat line (emitted only after a
-    successful getAddress through checkLedgerConnection) and, when the
-    UI hierarchy is readable at all, the Finish sheet being gone. When
-    uiautomator is blind (this app's windows), the final screenshot in
-    the artifacts is the visual record and the logcat line is the
-    assertion — stated plainly, not inflated."""
+    """Assert the import actually completed, on production evidence.
+
+    The original plan — watching logcat for '[ledger]: ledger is ready' —
+    cannot work: that line is logger.debug and this build only surfaces
+    error-level JS logs to logcat (proven in run 53194869497, where the
+    check succeeded and the name dialog appeared, yet no debug line was
+    ever emitted). The hard evidence used instead: after 'Import Wallet'
+    is tapped, the imported account's address must be persisted in the
+    app's own storage (read via run-as on this debuggable build), and it
+    must be the FAKE DEVICE's address at the index-0 Ledger path
+    (0x9858…da94) — NOT 0x047c…e58a, the software wallet that the
+    sentinel-as-mnemonic bug derived from the string 'ledger-usb-hid'
+    (see §9 of the implementation notes). Screenshots of every step are
+    in the artifacts as the visual record."""
     end = time.time() + 150
-    ready_seen = False
-    sheet_gone = False
+    found = {FAKE_ADDRESS: False, SENTINEL_SOFTWARE_ADDRESS: False}
     while time.time() < end and time.time() < driver.deadline:
-        logs = driver.logcat()
-        if "[ledger]: ledger is ready" in logs:
-            ready_seen = True
-        nodes = driver.dump()
-        labels = [n["label"] for n in nodes]
-        if driver.dumps_ok and not any(
-            "finish importing" in label.lower() for label in labels
-        ):
-            sheet_gone = True
-        if any("something went wrong" in label.lower() for label in labels):
-            driver.screenshot("error-alert")
-            driver.save_dump("fail-error-alert", nodes)
-            print("::error::pairing error alert shown in UI")
-            return 1
-        if ready_seen and (sheet_gone or not driver.dumps_ok):
+        found = storage_contains([FAKE_ADDRESS, SENTINEL_SOFTWARE_ADDRESS])
+        if found[FAKE_ADDRESS] or found[SENTINEL_SOFTWARE_ADDRESS]:
             break
-        time.sleep(4)
+        time.sleep(5)
 
     driver.screenshot("after-finish")
     driver.save_dump("final-ui", driver.dump())
@@ -236,19 +265,22 @@ def finish_and_assert(driver: "Driver") -> int:
     if "FATAL EXCEPTION" in logs and f"Process: {PACKAGE}" in logs:
         print("::error::FATAL EXCEPTION for the app in logcat")
         return 1
-    if not ready_seen:
-        print("::error::'[ledger]: ledger is ready' not seen in logcat")
-        return 1
-    if driver.dumps_ok and not sheet_gone:
-        print("::error::'Finish importing' sheet still visible after the check")
-        return 1
-    if not driver.dumps_ok:
+    if found[SENTINEL_SOFTWARE_ADDRESS] and not found[FAKE_ADDRESS]:
         print(
-            "[drive] note: uiautomator hierarchy unavailable for this app; "
-            "sheet-dismissal verified by the after-finish screenshot only"
+            "::error::REGRESSION: the imported wallet is the software wallet "
+            "derived from the 'ledger-usb-hid' sentinel string "
+            "(0x047c…e58a), not the Ledger account"
         )
+        return 1
+    if not found[FAKE_ADDRESS]:
+        print(
+            "::error::fake device address 0x9858…da94 not found in app "
+            "storage after import (run-as search of files/)"
+        )
+        return 1
 
-    print("PASS: Ledger USB import completed against the fake HID transport")
+    print("PASS: Ledger USB import completed against the fake HID transport;")
+    print("PASS: persisted wallet address is the fake device's 0x9858…da94")
     return 0
 
 
@@ -358,6 +390,14 @@ def main() -> int:
     # stayed untouched through the assert window.
     if not step(["finish importing"], (540, 2185), "signing-sheet", timeout=150):
         print("::error::'Finish importing' step failed")
+        return 1
+
+    # 6. "Name your wallet" dialog -> "Import Wallet". This dialog only
+    # appears after a successful checkLedgerConnection + account
+    # derivation (run 53194869497 photographed it). Button centre from
+    # that screenshot: (540, 945) at 1080x2400.
+    if not step(["import wallet"], (540, 945), "name-dialog", timeout=90):
+        print("::error::'Import Wallet' step failed")
         return 1
 
     return finish_and_assert(driver)

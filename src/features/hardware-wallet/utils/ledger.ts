@@ -5,6 +5,7 @@ import type Transport from '@ledgerhq/hw-transport';
 import TransportHID from '@ledgerhq/react-native-hid';
 import TransportBLE from '@ledgerhq/react-native-hw-transport-ble';
 
+import { LEDGER_USB_DEVICE_ID } from '@/features/wallet/core/walletDerivation';
 import { getHdPath, WalletLibraryType } from '@/features/wallet/core/walletLibrary';
 import { time } from '@/framework/core/utils/time';
 import * as i18n from '@/languages';
@@ -12,14 +13,11 @@ import { logger, RainbowError } from '@/logger';
 import { withTimeout } from '@/utils/promise';
 
 /**
- * Device id stored for wallets paired over USB (Android only).
- *
- * Android USB device ids are per-plug integers and are not stable across
- * reconnects, and TransportHID.create() always opens the Ledger that is
- * currently plugged in — so USB wallets are persisted under this sentinel
- * id instead of a hardware id. BLE wallets keep their BLE device id.
+ * The USB sentinel device id is defined in wallet/core/walletDerivation
+ * (seed classification must recognise it there); re-exported here for the
+ * hardware-wallet feature's existing import sites.
  */
-export const LEDGER_USB_DEVICE_ID = 'ledger-usb-hid';
+export { LEDGER_USB_DEVICE_ID };
 
 export const isLedgerUsbDeviceId = (deviceId: string) => deviceId === LEDGER_USB_DEVICE_ID;
 

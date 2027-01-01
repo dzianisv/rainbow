@@ -22,9 +22,13 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import Transport from '@ledgerhq/hw-transport';
+import TransportHID from '@ledgerhq/react-native-hid';
 import { describe, expect, it, vi } from 'vitest';
 
 import { checkLedgerConnection, LEDGER_ERROR_CODES } from '@/features/hardware-wallet/utils/ledger';
+import { identifyWalletType, LEDGER_USB_DEVICE_ID } from '@/features/wallet/core/walletDerivation';
+import { EthereumWalletType } from '@/helpers/walletTypes';
+import { deriveAccountFromWalletInput } from '@/utils/wallet';
 
 // ledger.ts imports the two React Native transports at module level. Neither
 // is used here (checkLedgerConnection receives its transport as an argument),
@@ -91,6 +95,33 @@ describe.skipIf(!ENABLED)('checkLedgerConnection against Speculos-recorded APDUs
     const result = await runCheck(transport);
 
     expect(result).toEqual({ ok: false, errorType: LEDGER_ERROR_CODES.NO_ETH_APP });
+  }, 30_000);
+
+  it('classifies the USB sentinel device id as a hardware (bluetooth-type) wallet seed', () => {
+    // Regression test for the bug the Layer-2 fake-HID flow caught in run
+    // 53194869497: 'ledger-usb-hid' is 14 chars, so isValidBluetoothDeviceId
+    // (Android: 17-char MAC format) rejected it, identifyWalletType fell
+    // through to mnemonic derivation, and the import silently created a
+    // SOFTWARE wallet from the public sentinel string — address
+    // 0x047c25479771fe5c9f7f8c5e5a58f1619fa5e58a, regenerable by anyone —
+    // instead of the Ledger's account.
+    expect(identifyWalletType(LEDGER_USB_DEVICE_ID)).toBe(EthereumWalletType.bluetooth);
+  });
+
+  it('derives the USB wallet address from the device, not from the sentinel string', async () => {
+    const recorded = fixture!.exchanges[0];
+    const transport = new FakeTransport(async () => Buffer.from(recorded.response, 'hex'));
+    (TransportHID.create as ReturnType<typeof vi.fn>).mockResolvedValue(transport);
+
+    const derived = await deriveAccountFromWalletInput(LEDGER_USB_DEVICE_ID);
+
+    expect(derived.type).toBe(EthereumWalletType.bluetooth);
+    // The address comes from the device's getAddress answer (the recorded
+    // Speculos response), at the index-0 Ledger path m/44'/60'/0'/0/0.
+    expect(derived.address).toBe(fixture!.address);
+    expect(transport.requests).toEqual(['e002000015058000002c8000003c800000000000000000000000']);
+    // The sentinel-as-mnemonic software-wallet address must never appear.
+    expect(derived.address).not.toBe('0x047c25479771fe5c9f7f8c5e5a58f1619fa5e58a');
   }, 30_000);
 
   it('fails as DISCONNECTED within the timeout bound when the device never answers (.9 regression)', async () => {

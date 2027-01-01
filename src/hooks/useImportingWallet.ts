@@ -14,6 +14,7 @@ import { useExperimentalFlag } from '@/features/config/hooks/experimentalHooks';
 import { useEnsImageStore } from '@/features/ens/data/stores/imageStore';
 import { useEnsNameStore } from '@/features/ens/data/useEnsNameStore';
 import { ChainId } from '@/features/network/types/backendNetworks';
+import { LEDGER_USB_DEVICE_ID } from '@/features/wallet/core/walletDerivation';
 import { isValidBluetoothDeviceId } from '@/handlers/web3';
 import { WrappedAlert as Alert } from '@/helpers/alert';
 import { isValidWallet } from '@/helpers/validators';
@@ -339,7 +340,7 @@ export default function useImportingWallet({
         if (
           flowContext === 'in_app' &&
           backupProvider === walletBackupTypes.cloud &&
-          !(IS_TEST || isValidAddressOrDomainFormat(input) || isValidBluetoothDeviceId(input))
+          !(IS_TEST || isValidAddressOrDomainFormat(input) || isValidBluetoothDeviceId(input) || input === LEDGER_USB_DEVICE_ID)
         ) {
           Navigation.handleAction(Routes.BACKUP_SHEET, {
             step: WalletBackupStepTypes.backup_prompt_cloud,

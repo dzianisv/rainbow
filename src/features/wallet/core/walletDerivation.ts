@@ -11,6 +11,24 @@ import { EthereumWalletType } from '@/helpers/walletTypes';
 export type EthereumPrivateKey = string;
 export type EthereumWalletSeed = string;
 
+/**
+ * Device id stored for wallets paired over USB (Android only).
+ *
+ * Android USB device ids are per-plug integers and are not stable across
+ * reconnects, and TransportHID.create() always opens the Ledger that is
+ * currently plugged in — so USB wallets are persisted under this sentinel
+ * id instead of a hardware id. BLE wallets keep their BLE device id.
+ *
+ * The constant lives in this module — not in the hardware-wallet feature —
+ * because seed classification ({@link identifyWalletType}) is the lowest
+ * layer that must recognise it: without that, a USB wallet's "seed" (this
+ * sentinel) fell through to mnemonic derivation and the import silently
+ * created a software wallet derived from a public constant string instead
+ * of the Ledger's account (caught by the Layer-2 fake-HID flow test,
+ * tools/ledger-speculos). hardware-wallet/utils/ledger re-exports it.
+ */
+export const LEDGER_USB_DEVICE_ID = 'ledger-usb-hid';
+
 export type ReadOnlyWallet = {
   address: EthereumAddress;
   privateKey: string | null;
@@ -43,7 +61,11 @@ export function identifyWalletType(walletSeed: EthereumWalletSeed): EthereumWall
     return EthereumWalletType.privateKey;
   }
 
-  if (isValidBluetoothDeviceId(walletSeed)) return EthereumWalletType.bluetooth;
+  // A Ledger paired over USB is persisted under the sentinel device id;
+  // it is the same kind of hardware wallet as a BLE Ledger (same
+  // derivation and signing path — openLedgerTransport routes the
+  // sentinel to the HID transport), so it classifies as bluetooth.
+  if (isValidBluetoothDeviceId(walletSeed) || walletSeed === LEDGER_USB_DEVICE_ID) return EthereumWalletType.bluetooth;
   if (isValidMnemonic(walletSeed)) return EthereumWalletType.mnemonic;
   if (isValidAddress(walletSeed)) return EthereumWalletType.readOnly;
 
