@@ -121,9 +121,24 @@ async function driveConfirmation(isSettled, timeoutMs = 90_000) {
     }
     lastElements = elements;
     const signature = elements.map(e => e.text).join('|');
-    const accept = elements.find(e =>
-      /accept and send|approve|confirm|^sign$|sign message/i.test(e.text),
-    );
+    if (signature !== lastSignature) {
+      console.log(`[drive] screen: ${JSON.stringify(elements.map(e => e.text))}`);
+    }
+    // "Accept and send" is the final NBGL choice: on the button-driven
+    // Nano S Plus it is validated with BOTH once it is on screen (the
+    // earlier 0x6985 rejection came from pressing BOTH blindly for
+    // minutes, cycling focus; a single press on this exact screen is
+    // the documented validate action).
+    const hasAccept = elements.some(e => /accept and send/i.test(e.text));
+    if (hasAccept) {
+      console.log('[drive] accept screen visible; pressing both to validate');
+      await pressButton('both');
+      lastSignature = '';
+      stagnantPolls = 0;
+      await sleep(800);
+      continue;
+    }
+    const accept = elements.find(e => /^sign$|^approve$/i.test(e.text.trim()));
     if (accept) {
       console.log(`[drive] tapping action: ${JSON.stringify(accept.text)}`);
       await tapAt(accept.x + (accept.w || 0) / 2, accept.y + (accept.h || 0) / 2);
