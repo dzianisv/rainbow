@@ -192,7 +192,10 @@ jobs:
       - name: Layer 1b — vitest production-logic tests (fixture replay + blackhole)
         env:
           LEDGER_USB_TESTS: '1'
-        run: yarn test tools/ledger-speculos/ledgerConnection.test.ts
+        # The diagnostics logger unit test rides along in the same step:
+        # it is this feature's other vitest suite and no other fork
+        # workflow runs the repo's unit tests.
+        run: yarn test tools/ledger-speculos/ledgerConnection.test.ts src/features/hardware-wallet/utils/ledgerDiagnostics.test.ts
 
       - name: Dump Speculos logs on failure
         if: failure()
