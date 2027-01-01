@@ -332,8 +332,10 @@ def main() -> int:
         print("::error::Ledger entry step failed (see fail-restore-options screenshot)")
         return 1
 
-    # 3. Pair intro -> "Pair via USB cable" (fork's Android-only button).
-    if not step(["pair via usb", "usb cable"], None, "pair-intro", timeout=45):
+    # 3. Pair intro -> "Pair via USB cable" (fork's Android-only button;
+    # centre read off the run-53171896327 pair-intro screenshot,
+    # 1080x2400: button spans y≈2115-2265).
+    if not step(["pair via usb", "usb cable"], (540, 2190), "pair-intro", timeout=45):
         # Maybe the flow went straight to the signing sheet.
         if not step(["finish importing"], None, "signing-sheet-direct", timeout=20):
             print("::error::'Pair via USB cable' step failed")
