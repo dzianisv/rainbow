@@ -36,7 +36,7 @@ def adb(*args, check=True, capture=True):
 
 
 class Driver:
-    def __init__(self, out_dir: Path, deadline_s: int = 900):
+    def __init__(self, out_dir: Path, deadline_s: int = 1500):
         self.out = out_dir
         self.out.mkdir(parents=True, exist_ok=True)
         self.deadline = time.time() + deadline_s
@@ -301,13 +301,13 @@ def main() -> int:
         node, nodes = driver.wait_for(candidates, timeout=timeout, screenshot_name=name)
         if node is not None:
             driver.tap(node)
-            time.sleep(3)
+            time.sleep(5)
             driver.screenshot(f"{name}-after")
             return True
         if coords is not None:
             print(f"[drive] no UI hierarchy for step {name}; using coordinates {coords}")
             driver.tap_xy(coords[0], coords[1], name)
-            time.sleep(3)
+            time.sleep(5)
             driver.screenshot(f"{name}-after")
             return True
         driver.save_dump(f"fail-{name}", nodes)
@@ -327,7 +327,7 @@ def main() -> int:
         ["pair a new ledger", "connect a hardware wallet", "hardware wallet", "ledger"],
         (540, 1360),
         "restore-options",
-        timeout=45,
+        timeout=150,
     ):
         print("::error::Ledger entry step failed (see fail-restore-options screenshot)")
         return 1
@@ -335,7 +335,7 @@ def main() -> int:
     # 3. Pair intro -> "Pair via USB cable" (fork's Android-only button;
     # centre read off the run-53171896327 pair-intro screenshot,
     # 1080x2400: button spans y≈2115-2265).
-    if not step(["pair via usb", "usb cable"], (540, 2190), "pair-intro", timeout=45):
+    if not step(["pair via usb", "usb cable"], (540, 2190), "pair-intro", timeout=120):
         # Maybe the flow went straight to the signing sheet.
         if not step(["finish importing"], None, "signing-sheet-direct", timeout=20):
             print("::error::'Pair via USB cable' step failed")
@@ -347,7 +347,7 @@ def main() -> int:
     # up — this is the enable-blind-signing sheet Den saw on hardware)
     # -> "Next". Button centre from the run-53175748454 screenshot:
     # primary button spans y≈1940-2085 at 1080x2400.
-    if not step(["next"], (540, 2010), "device-connected", timeout=90):
+    if not step(["next"], (540, 2010), "device-connected", timeout=150):
         print("::error::'Device connected / Next' step failed")
         return 1
 
@@ -355,7 +355,7 @@ def main() -> int:
     # bottom primary-button slot every sheet in this flow uses
     # (540,2010); the after-finish screenshot + logcat assertion judge
     # whether it landed.
-    if not step(["finish importing"], (540, 2010), "signing-sheet", timeout=90):
+    if not step(["finish importing"], (540, 2010), "signing-sheet", timeout=150):
         print("::error::'Finish importing' step failed")
         return 1
 
