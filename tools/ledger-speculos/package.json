@@ -1,1 +1,15 @@
-{"dependencies":{"@ledgerhq/hw-app-eth":"6.39.0","@ledgerhq/hw-transport":"6.35.0","@ledgerhq/hw-transport-node-speculos":"6.34.7","ethers":"6.17.0"},"description":"Standalone Speculos integration harness for the fork's Ledger USB feature. NOT part of the app bundle: this directory is a self-contained Node project (the repo root declares no yarn workspaces) used only by .github/workflows/ledger-speculos-tests.yml.","name":"rainbow-ledger-speculos-tests","private":true,"scripts":{"test":"node --test speculos.integration.mjs"},"type":"module","version":"0.0.0"}
+{
+  "dependencies": {
+    "@ledgerhq/hw-app-eth": "6.39.0",
+    "@ledgerhq/hw-transport": "6.35.0",
+    "@ledgerhq/hw-transport-node-speculos": "6.34.7",
+    "ethers": "6.17.0"
+  },
+  "description": "Standalone Speculos integration harness for the fork's Ledger USB feature. NOT part of the app bundle: this directory is a self-contained Node project (the repo root declares no yarn workspaces) used only by .github/workflows/ledger-speculos-tests.yml.",
+  "name": "rainbow-ledger-speculos-tests",
+  "private": true,
+  "scripts": {
+    "test": "node --test speculos.integration.cjs"
+  },
+  "version": "0.0.0"
+}

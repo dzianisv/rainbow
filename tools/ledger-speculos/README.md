@@ -8,7 +8,7 @@ summary in the release notes of the workflow that runs this).
 
 ## Layers
 
-- **Layer 1a — Speculos integration** (`speculos.integration.mjs`): a
+- **Layer 1a — Speculos integration** (`speculos.integration.cjs`): a
   standalone Node harness (own `package.json`, run with `node --test`) that
   drives a real Ethereum app (LedgerHQ/app-ethereum, pinned release) inside
   Ledger's Speculos emulator, using the app's exact LedgerJS versions.

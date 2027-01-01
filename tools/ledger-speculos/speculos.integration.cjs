@@ -23,25 +23,21 @@
 //   FORK_LEDGER_PATH    hw-app-eth path format (default 44'/60'/1'/0/0 —
 //                       the fork's checkLedgerConnection path, index 1)
 
-import assert from 'node:assert/strict';
-import { writeFileSync, mkdirSync } from 'node:fs';
-import { dirname, join } from 'node:path';
-import { test, before, after } from 'node:test';
-import { fileURLToPath } from 'node:url';
+const assert = require('node:assert/strict');
+const { writeFileSync, mkdirSync } = require('node:fs');
+const { join } = require('node:path');
+const { test, before, after } = require('node:test');
 
-import AppEthPkg from '@ledgerhq/hw-app-eth';
-import SpeculosTransportPkg from '@ledgerhq/hw-transport-node-speculos';
-import { HDNodeWallet, verifyMessage } from 'ethers';
-
-const AppEth = AppEthPkg.default ?? AppEthPkg;
-const SpeculosTransport = SpeculosTransportPkg.default ?? SpeculosTransportPkg;
+const AppEth = require('@ledgerhq/hw-app-eth').default;
+const SpeculosTransport = require('@ledgerhq/hw-transport-node-speculos').default;
+const { HDNodeWallet, verifyMessage } = require('ethers');
 
 const APDU_PORT = Number(process.env.SPECULOS_APDU_PORT ?? 40000);
 const API_URL = process.env.SPECULOS_API_URL ?? 'http://127.0.0.1:5000';
 const SEED =
   process.env.TEST_SEED ?? Array(11).fill('abandon').join(' ') + ' about';
 const PATH = process.env.FORK_LEDGER_PATH ?? "44'/60'/1'/0/0";
-const HERE = dirname(fileURLToPath(import.meta.url));
+const HERE = __dirname;
 
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 
@@ -113,7 +109,7 @@ test('getAddress at the fork derivation path returns the seed-derived address', 
     join(HERE, 'fixtures', 'getAddress.fixture.json'),
     JSON.stringify(
       {
-        generatedBy: 'tools/ledger-speculos/speculos.integration.mjs',
+        generatedBy: 'tools/ledger-speculos/speculos.integration.cjs',
         seed: 'BIP39 test mnemonic (abandon x11 + about) — TEST ONLY, never a real wallet',
         path: `m/${PATH}`,
         address: result.address,
