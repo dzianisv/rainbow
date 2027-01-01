@@ -207,9 +207,11 @@ def storage_contains(needles: list[str]) -> dict[str, bool]:
     """Search the app's private files (debug build → run-as works) for
     byte strings, case-insensitively. Returns per-needle found flags."""
     found = {n: False for n in needles}
-    listing = adb(
-        "shell", "run-as", PACKAGE, "ls", "-R", "files", check=False
-    )
+    # Search the whole app data dir (files/, shared_prefs/, databases/):
+    # run 53204326908 found nothing under files/ alone — the wallet
+    # store lives elsewhere (MMKV/shared_prefs) and is written after
+    # the PIN flow completes.
+    listing = adb("shell", "run-as", PACKAGE, "ls", "-R", ".", check=False)
     if "not debuggable" in listing or "unknown package" in listing:
         print(f"[drive] run-as unavailable: {listing.strip()!r}", flush=True)
         return found
@@ -218,11 +220,11 @@ def storage_contains(needles: list[str]) -> dict[str, bool]:
     for line in listing.splitlines():
         line = line.strip()
         if line.endswith(":"):
-            current = line[:-1]
+            current = line[:-1].lstrip("./")
         elif line:
-            paths.append(f"{current}/{line}" if current else f"files/{line}")
+            paths.append(f"{current}/{line}" if current else line)
     for path in paths:
-        if not path.startswith("files/"):
+        if path.startswith(("cache/", "code_cache/")):
             continue
         proc = subprocess.run(
             ["adb", "exec-out", "run-as", PACKAGE, "cat", path],
@@ -275,7 +277,7 @@ def finish_and_assert(driver: "Driver") -> int:
     if not found[FAKE_ADDRESS]:
         print(
             "::error::fake device address 0x9858…da94 not found in app "
-            "storage after import (run-as search of files/)"
+            "storage after import (run-as search of the app data dir)"
         )
         return 1
 
@@ -399,6 +401,20 @@ def main() -> int:
     if not step(["import wallet"], (540, 945), "name-dialog", timeout=90):
         print("::error::'Import Wallet' step failed")
         return 1
+
+    # 7. First-run PIN setup. Run 53204326908: the import completed and
+    # the app advanced to "Choose your PIN" — the wallet is only
+    # persisted once the PIN flow finishes, so enter PIN 1234 twice
+    # (choose + confirm). Keypad centres from that run's screenshot at
+    # 1080x2400: rows y≈1690 (1,2,3), y≈1855 (4,5,6); x 232/540/848.
+    time.sleep(5)
+    pin_xy = [(232, 1690), (540, 1690), (848, 1690), (232, 1855)]  # 1 2 3 4
+    for round_name in ("choose", "confirm"):
+        for i, (x, y) in enumerate(pin_xy):
+            driver.tap_xy(x, y, label=f"pin-{round_name}-{i + 1}")
+            time.sleep(1)
+        driver.screenshot(f"pin-{round_name}")
+        time.sleep(3)
 
     return finish_and_assert(driver)
 
