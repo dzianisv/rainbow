@@ -48,18 +48,28 @@ type Observer = {
   complete?: () => void;
 };
 
-function parsePath(data: Buffer): string {
+function readUInt32BE(bytes: Uint8Array, offset: number): number {
+  return (
+    ((bytes[offset] << 24) |
+      (bytes[offset + 1] << 16) |
+      (bytes[offset + 2] << 8) |
+      bytes[offset + 3]) >>>
+    0
+  );
+}
+
+function parsePath(data: Uint8Array): string {
   const componentCount = data[0];
   const components: string[] = [];
   for (let i = 0; i < componentCount; i += 1) {
-    const raw = data.readUInt32BE(1 + i * 4);
+    const raw = readUInt32BE(data, 1 + i * 4);
     const hardened = raw >= 0x80000000;
     components.push(`${hardened ? raw - 0x80000000 : raw}${hardened ? "'" : ''}`);
   }
   return `m/${components.join('/')}`;
 }
 
-function getAddressResponse(data: Buffer, includeChainCode: boolean): Buffer {
+function getAddressResponse(data: Uint8Array, includeChainCode: boolean): Buffer {
   const path = parsePath(data);
   const node = ethers.utils.HDNode.fromMnemonic(TEST_SEED).derivePath(path);
   const publicKey = Buffer.from(
@@ -105,10 +115,15 @@ export default class FakeHidTransport extends Transport {
   }
 
   async exchange(apdu: Buffer): Promise<Buffer> {
-    const cla = apdu[0];
-    const ins = apdu[1];
-    const p2 = apdu[3];
-    const data = apdu.subarray(5, 5 + apdu[4]);
+    // The APDU arrives as a plain Uint8Array in this RN build, NOT a
+    // Node-style Buffer (run 53190318727: "n.readUInt32BE is not a
+    // function" from the [ledger] check). Normalise to raw bytes and
+    // parse by index — never call Buffer-only methods on the input.
+    const bytes = Uint8Array.from(apdu as unknown as ArrayLike<number>);
+    const cla = bytes[0];
+    const ins = bytes[1];
+    const p2 = bytes[3];
+    const data = bytes.slice(5, 5 + bytes[4]);
 
     if (cla !== 0xe0) return STATUS_CLA_NOT_SUPPORTED;
 
