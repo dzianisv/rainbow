@@ -124,18 +124,31 @@ async function driveConfirmation(isSettled, timeoutMs = 90_000) {
     if (signature !== lastSignature) {
       console.log(`[drive] screen: ${JSON.stringify(elements.map(e => e.text))}`);
     }
-    // "Accept and send" is the final NBGL choice: on the button-driven
-    // Nano S Plus it is validated with BOTH once it is on screen (the
-    // earlier 0x6985 rejection came from pressing BOTH blindly for
-    // minutes, cycling focus; a single press on this exact screen is
-    // the documented validate action).
-    const hasAccept = elements.some(e => /accept and send/i.test(e.text));
-    if (hasAccept) {
-      console.log('[drive] accept screen visible; pressing both to validate');
+    // The final NBGL choice is a carousel of full screens (observed in
+    // run 53150574287): "Sign message" is the confirm screen and
+    // "Reject message" is the NEXT screen — paging RIGHT past the
+    // confirm screen and pressing BOTH on Reject is exactly how the
+    // earlier attempts earned 0x6985. Validate with a single BOTH press
+    // when the confirm screen is showing; never press BOTH on Reject.
+    const hasAccept = elements.some(e =>
+      /accept and send|^sign (message|transaction)$/i.test(e.text.trim()),
+    );
+    const hasReject = elements.some(e => /^reject/i.test(e.text.trim()));
+    if (hasAccept && !hasReject) {
+      console.log('[drive] confirm screen visible; pressing both to validate');
       await pressButton('both');
       lastSignature = '';
       stagnantPolls = 0;
       await sleep(800);
+      continue;
+    }
+    if (hasReject) {
+      // Went one screen too far: page LEFT back to the confirm screen.
+      console.log('[drive] reject screen visible; pressing left to go back');
+      await pressButton('left');
+      lastSignature = '';
+      stagnantPolls = 0;
+      await sleep(400);
       continue;
     }
     const accept = elements.find(e => /^sign$|^approve$/i.test(e.text.trim()));
