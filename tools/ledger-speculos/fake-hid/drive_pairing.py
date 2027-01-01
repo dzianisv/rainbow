@@ -320,14 +320,12 @@ def main() -> int:
         print("::error::welcome step failed")
         return 1
 
-    # 2. Restore options -> the Ledger / hardware-wallet entry.
-    # Coordinates unknown until a run photographs this sheet — the
-    # fail-restore-options screenshot of the first hybrid run provides
-    # them (one discovery run is the honest cost of uiautomator being
-    # blind on this app's windows).
+    # 2. Restore options -> "Connect your hardware wallet" (row centre
+    # read off the run-53168815473 fail-restore-options screenshot,
+    # 1080x2400: title at y≈1330, row spans ≈1205-1540).
     if not step(
         ["pair a new ledger", "connect a hardware wallet", "hardware wallet", "ledger"],
-        None,
+        (540, 1360),
         "restore-options",
         timeout=45,
     ):
