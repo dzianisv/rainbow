@@ -219,7 +219,8 @@ jobs:
           carries the committed empty placeholder, so that allowlist is empty.
           Likewise, upstream's private `CustomNetworkModule` (an OkHttp
           factory injected from their internal repos) is replaced in this
-          fork by a stub that builds a plain default OkHttp client — any
+          fork by a stub that delegates to React Native's own default
+          OkHttp builder (zero timeouts + RN's CookieJarContainer) — any
           internal-network customisations of the private module are absent.
           Sentry source-map and native-symbol uploads are disabled in this
           build (no auth token for Rainbow's Sentry org), so crash reports
@@ -253,3 +254,80 @@ jobs:
           files: ${{ steps.apk.outputs.path }}
           body_path: release-notes.md
           fail_on_unmatched_files: true
+
+  smoke:
+    name: Emulator launch smoke (post-release verification)
+    needs: release
+    if: startsWith(github.ref, 'refs/tags/')
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    # A release whose APK fails this job is NOT announced: per app-builder
+    # §8 it is deleted and the fix ships under the next tag. (v2.0.53-
+    # ledger-usb.6 shipped without this check and crashed on startup —
+    # the CustomNetworkModule stub's plain OkHttpClient broke RNFetchBlob's
+    # CookieJarContainer cast during createReactContext.)
+    steps:
+      - name: Download the just-published release APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          mkdir -p smoke
+          gh release download "$TAG" --repo "${{ github.repository }}" \
+            --pattern '*.apk' --dir smoke
+          ls -la smoke/
+          APK=$(ls smoke/*.apk | head -1)
+          echo "APK_PATH=$APK" >> "$GITHUB_ENV"
+
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' \
+            | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Launch app on emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          script: |
+            set -u
+            adb install -r "$APK_PATH"
+            adb logcat -c || true
+            adb shell monkey -p me.rainbow -c android.intent.category.LAUNCHER 1
+            sleep 25
+            PID=$(adb shell pidof me.rainbow || true)
+            echo "me.rainbow pid after launch: '${PID}'"
+            adb exec-out screencap -p > smoke/screenshot.png || true
+            adb logcat -d > smoke/logcat.txt || true
+            FAIL=0
+            if [ -z "$PID" ]; then
+              echo "::error::me.rainbow process is NOT running after launch"
+              FAIL=1
+            fi
+            if grep -q "FATAL EXCEPTION" smoke/logcat.txt && grep -q "me.rainbow" smoke/logcat.txt; then
+              echo "::error::FATAL EXCEPTION involving me.rainbow found in logcat:"
+              grep -B2 -A30 "FATAL EXCEPTION" smoke/logcat.txt | head -120
+              FAIL=1
+            fi
+            if [ "$FAIL" = "1" ]; then
+              exit 1
+            fi
+            echo "smoke passed: app process alive, no FATAL for me.rainbow"
+
+      - name: Upload smoke artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: smoke-${{ github.ref_name }}
+          path: |
+            smoke/logcat.txt
+            smoke/screenshot.png
+          if-no-files-found: warn
+          retention-days: 30
