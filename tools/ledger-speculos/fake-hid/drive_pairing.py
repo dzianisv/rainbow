@@ -123,12 +123,27 @@ class Driver:
                 "while using the app",
             ):
                 self.tap(allow)
-            # ANR dialogs ("X isn't responding"): always choose Wait.
+            # ANR dialogs ("X isn't responding"): tapping Wait did NOT
+            # dismiss the Pixel Launcher ANR in runs 53151900212 /
+            # 53155011785 (dozens of taps logged, dialog persisted — the
+            # launcher main thread stays wedged under emulator load).
+            # Force-stop the wedged launcher process instead; the app
+            # window underneath then comes to the front.
             labels = [n["label"] for n in last_nodes]
             if any("isn't responding" in label for label in labels):
-                wait = self.find(last_nodes, ["wait"])
-                if wait is not None and wait["label"].strip().lower() == "wait":
-                    self.tap(wait)
+                if any("launcher" in label.lower() for label in labels):
+                    print("[drive] launcher ANR dialog: force-stopping launcher")
+                    adb(
+                        "shell",
+                        "am",
+                        "force-stop",
+                        "com.google.android.apps.nexuslauncher",
+                    )
+                    time.sleep(2)
+                else:
+                    wait = self.find(last_nodes, ["wait"])
+                    if wait is not None and wait["label"].strip().lower() == "wait":
+                        self.tap(wait)
             time.sleep(3)
         return None, last_nodes
 
@@ -147,16 +162,29 @@ def main() -> int:
     print(f"installing {args.apk}", flush=True)
     adb("install", "-r", args.apk)
     adb("logcat", "-c", check=False)
-    adb(
+    # Explicit component start — a monkey launch routes through the
+    # launcher, which ANRs under emulator load and blocks the window.
+    started = adb(
         "shell",
-        "monkey",
-        "-p",
-        PACKAGE,
-        "-c",
-        "android.intent.category.LAUNCHER",
-        "1",
+        "am",
+        "start",
+        "-W",
+        "-n",
+        f"{PACKAGE}/.MainActivity",
         check=False,
     )
+    if "Error" in started or "error" in started.lower():
+        print(f"am start failed ({started.strip()}), falling back to monkey", flush=True)
+        adb(
+            "shell",
+            "monkey",
+            "-p",
+            PACKAGE,
+            "-c",
+            "android.intent.category.LAUNCHER",
+            "1",
+            check=False,
+        )
     time.sleep(8)
     driver.screenshot("launched")
 
