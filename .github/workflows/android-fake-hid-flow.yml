@@ -119,6 +119,21 @@ jobs:
       - name: Swap in the fake HID transport (this checkout only)
         run: python3 tools/ledger-speculos/fake-hid/swap.py
 
+      - name: Bundle JS into the debug build
+        run: |
+          set -euo pipefail
+          # A plain assembleDebug APK carries no JS bundle — it expects a
+          # Metro server and dies with "Unable to load script" on an
+          # emulator (observed in run 53151900212). Bundle the JS into
+          # assets/ so the debug APK is self-contained, exactly like a
+          # release bundle but with the debug native build.
+          mkdir -p android/app/src/main/assets
+          yarn react-native bundle --platform android --dev false \
+            --entry-file index.js \
+            --bundle-output android/app/src/main/assets/index.android.bundle \
+            --assets-dest android/app/src/main/res
+          ls -la android/app/src/main/assets/
+
       - name: Build debug APK (fake HID)
         working-directory: android
         env:

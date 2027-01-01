@@ -123,6 +123,12 @@ class Driver:
                 "while using the app",
             ):
                 self.tap(allow)
+            # ANR dialogs ("X isn't responding"): always choose Wait.
+            labels = [n["label"] for n in last_nodes]
+            if any("isn't responding" in label for label in labels):
+                wait = self.find(last_nodes, ["wait"])
+                if wait is not None and wait["label"].strip().lower() == "wait":
+                    self.tap(wait)
             time.sleep(3)
         return None, last_nodes
 
