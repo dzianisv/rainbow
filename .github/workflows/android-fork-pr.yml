@@ -68,6 +68,29 @@ jobs:
           if ! grep -q '^METADATA_BASE_URL=' .env; then
             echo 'METADATA_BASE_URL=https://metadata.p.rainbow.me' >> .env
           fi
+          # Fork placeholders for keys .env.example does not carry at all
+          # (upstream injects them from its private dotenv repo).
+          # src/features/delegation/utils/relayService.ts calls viem
+          # getAddress(RAINBOW_RELAY_QUOTE_SIGNER) at MODULE LOAD: with the
+          # key undefined the JS bundle crashed on boot with
+          # "InvalidAddressError: Address \"undefined\" is invalid"
+          # (post-release smoke job, run 53115582427, tag .7 — deleted).
+          # Zero-address / .invalid placeholders are valid-format values:
+          # the app boots, but Rainbow relay/platform backend features
+          # (swap quotes via Rainbow's relay) do not work in this build.
+          # Disclosed in the release notes.
+          for kv in \
+            'RAINBOW_RELAY_QUOTE_SIGNER=0x0000000000000000000000000000000000000000' \
+            'RAINBOW_RELAY_GO_BACKEND_QUOTE_SIGNER=0x0000000000000000000000000000000000000000' \
+            'RAINBOW_RELAY_URL=https://relay.invalid' \
+            'RAINBOW_RELAY_API_KEY=<redacted>' \
+            'PLATFORM_BASE_URL=https://platform.invalid' \
+            'PLATFORM_API_KEY=<redacted>' ; do
+            key="${kv%%=*}"
+            if ! grep -q "^${key}=" .env; then
+              echo "$kv" >> .env
+            fi
+          done
 
       - name: Install JS dependencies
         run: yarn install --immutable
