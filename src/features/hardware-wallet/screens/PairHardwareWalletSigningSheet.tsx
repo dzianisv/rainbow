@@ -1,6 +1,7 @@
-import React, { useCallback } from 'react';
+import React, { useCallback, useRef } from 'react';
 import { Alert } from 'react-native';
 
+import type Transport from '@ledgerhq/hw-transport';
 import { useRoute, type RouteProp } from '@react-navigation/native';
 import { useRecoilValue } from 'recoil';
 
@@ -9,7 +10,7 @@ import { Box, Column, Columns, Inset, Stack, Text, useForegroundColor } from '@/
 import useDimensions from '@/hooks/useDimensions';
 import useImportingWallet from '@/hooks/useImportingWallet';
 import * as i18n from '@/languages';
-import { logger, RainbowError } from '@/logger';
+import { ensureError, logger, RainbowError } from '@/logger';
 import { useNavigation } from '@/navigation/Navigation';
 import Routes from '@/navigation/routesNames';
 import { type RootStackParamList } from '@/navigation/types';
@@ -18,7 +19,7 @@ import { openInBrowser } from '@/utils/openInBrowser';
 import { ActionButton } from '../components/ActionButton';
 import { Layout } from '../components/Layout';
 import { ledgerImportDeviceIdAtom } from '../state/pairHardwareWalletState';
-import { checkLedgerConnection, LEDGER_ERROR_CODES, openLedgerTransport } from '../utils/ledger';
+import { checkLedgerConnection, closeLedgerTransport, LEDGER_ERROR_CODES, openLedgerTransport } from '../utils/ledger';
 import { TRANSLATIONS } from './constants';
 
 const NUMBER_BOX_SIZE = 28;
@@ -85,6 +86,7 @@ export function PairHardwareWalletSigningSheet() {
   const { navigate, goBack } = useNavigation();
   const { isSmallPhone } = useDimensions();
   const deviceId = useRecoilValue(ledgerImportDeviceIdAtom);
+  const transportRef = useRef<Transport | undefined>(undefined);
   const { busy, handleSetSeedPhrase, handlePressImportButton } = useImportingWallet({
     flowContext: params?.flowContext,
     showImportModal: true,
@@ -122,10 +124,18 @@ export function PairHardwareWalletSigningSheet() {
 
   const successCallback = useCallback(
     (deviceId: string) => {
+      // The import itself is pure software; release the pairing transport
+      // (a no-op for BLE, whose transports are cached by the BLE layer).
+      closeLedgerTransport(transportRef.current);
+      transportRef.current = undefined;
       importHardwareWallet(deviceId);
     },
     [importHardwareWallet]
   );
+
+  const showPairingErrorAlert = useCallback(() => {
+    Alert.alert(i18n.t(TRANSLATIONS.pairing_error_alert.title), i18n.t(TRANSLATIONS.pairing_error_alert.body));
+  }, []);
 
   const errorCallback = useCallback(
     async (errorType: LEDGER_ERROR_CODES) => {
@@ -139,29 +149,46 @@ export function PairHardwareWalletSigningSheet() {
         });
       } else {
         logger.error(new RainbowError('[PairHardwareWalletSigningSheet]: Disconnected or Unkown Error'), { errorType });
-        const transport = await openLedgerTransport(deviceId);
-        await checkLedgerConnection({
-          transport,
-          deviceId,
-          successCallback,
-          errorCallback: () => {
-            Alert.alert(i18n.t(TRANSLATIONS.pairing_error_alert.title), i18n.t(TRANSLATIONS.pairing_error_alert.body));
-          },
-        });
+        try {
+          const transport = await openLedgerTransport(deviceId);
+          transportRef.current = transport;
+          await checkLedgerConnection({
+            transport,
+            deviceId,
+            successCallback,
+            errorCallback: showPairingErrorAlert,
+          });
+        } catch (error) {
+          // Opening the transport can itself reject (e.g. the USB
+          // permission step failing); without this catch the rejection is
+          // unhandled and the button appears dead.
+          logger.error(new RainbowError('[PairHardwareWalletSigningSheet]: Failed to reopen Ledger transport'), {
+            error: ensureError(error).message,
+          });
+          showPairingErrorAlert();
+        }
       }
     },
-    [deviceId, navigate, successCallback]
+    [deviceId, navigate, showPairingErrorAlert, successCallback]
   );
 
   const handleButtonPress = useCallback(async (): Promise<void> => {
-    const transport = await openLedgerTransport(deviceId);
-    await checkLedgerConnection({
-      transport,
-      deviceId,
-      successCallback,
-      errorCallback,
-    });
-  }, [deviceId, successCallback, errorCallback]);
+    try {
+      const transport = await openLedgerTransport(deviceId);
+      transportRef.current = transport;
+      await checkLedgerConnection({
+        transport,
+        deviceId,
+        successCallback,
+        errorCallback,
+      });
+    } catch (error) {
+      logger.error(new RainbowError('[PairHardwareWalletSigningSheet]: Failed to open Ledger transport'), {
+        error: ensureError(error).message,
+      });
+      showPairingErrorAlert();
+    }
+  }, [deviceId, errorCallback, showPairingErrorAlert, successCallback]);
 
   return (
     <Layout>

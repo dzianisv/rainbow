@@ -228,6 +228,34 @@ jobs:
             transport's native module.
           - **Bluetooth (BLE) pairing is unchanged.**
 
+          ### Fixed in this release — "Finish importing" hang on USB pairing
+          Field report on v2.0.53-ledger-usb.9 (Pixel 9a + Nano S Plus): USB
+          pairing reached the final "Enable blind signing" sheet, but
+          pressing **Finish importing** did nothing — no spinner, no error.
+          That button is the first real device exchange of the flow, and it
+          could hang silently:
+          - The native read loop of `@ledgerhq/react-native-hid` waited for
+            the device with **no timeout at any layer**, and its device
+            constructor hardcoded USB interface 0 instead of selecting the
+            HID interface — if the device never answers, the promise never
+            settles and the button is dead. A fork-carried `patch-package`
+            patch bounds every USB wait (60 s, then the class's own
+            "I/O error", which the JS layer maps to its Disconnected path)
+            and selects the interface by `USB_CLASS_HID`.
+          - The same patch registers the module's USB-permission broadcast
+            receiver with `RECEIVER_NOT_EXPORTED`: for targetSdk ≥ 34 the
+            flagless registration throws a SecurityException before the
+            permission dialog can appear, and the rejection was swallowed
+            by a missing try/catch on the app side (now caught, and routed
+            to the existing pairing error alert).
+          - App side, the pairing connection check now races a 15 s timeout
+            and surfaces failures through the existing error path, and USB
+            transports are single-owned: at most one is open at a time, a
+            failed or timed-out check closes it, and a successful pairing
+            closes it before the (purely software) import.
+          The emulator smoke below proves the app launches; the USB
+          exchange itself is only proven by a real-device retest.
+
           ### ⚠️ Signing — read before installing
           This APK is **debug-signed with a keystore generated in CI**. It is
           NOT signed with Rainbow's production key. A future properly-signed

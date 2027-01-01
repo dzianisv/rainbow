@@ -6,8 +6,10 @@ import TransportHID from '@ledgerhq/react-native-hid';
 import TransportBLE from '@ledgerhq/react-native-hw-transport-ble';
 
 import { getHdPath, WalletLibraryType } from '@/features/wallet/core/walletLibrary';
+import { time } from '@/framework/core/utils/time';
 import * as i18n from '@/languages';
 import { logger, RainbowError } from '@/logger';
+import { withTimeout } from '@/utils/promise';
 
 /**
  * Device id stored for wallets paired over USB (Android only).
@@ -22,6 +24,42 @@ export const LEDGER_USB_DEVICE_ID = 'ledger-usb-hid';
 export const isLedgerUsbDeviceId = (deviceId: string) => deviceId === LEDGER_USB_DEVICE_ID;
 
 /**
+ * The currently open USB (HID) transport, if any.
+ *
+ * Unlike the BLE transport — whose open() is cached and managed by the BLE
+ * layer — every TransportHID.create() opens a brand-new native device that
+ * exclusively claims the USB interface, and the native module keeps closed
+ * devices in its registry. Without single ownership, a retry or reconnect
+ * stacks a second claim on top of the leaked first device. So at most one
+ * HID transport is ever open: opening a new one closes the previous one
+ * first, and a transport whose exchange failed is closed by
+ * checkLedgerConnection (see below).
+ */
+let currentHidTransport: Transport | undefined;
+
+const closeHidTransport = async (transport: Transport): Promise<void> => {
+  if (currentHidTransport === transport) {
+    currentHidTransport = undefined;
+  }
+  try {
+    await transport.close();
+  } catch {
+    // Best effort: the device may already be unplugged.
+  }
+};
+
+/**
+ * Closes a transport previously returned by openLedgerTransport when it is
+ * the tracked USB transport. BLE transports are managed (and cached) by the
+ * BLE layer and are left alone.
+ */
+export const closeLedgerTransport = async (transport: Transport | undefined): Promise<void> => {
+  if (transport && transport === currentHidTransport) {
+    await closeHidTransport(transport);
+  }
+};
+
+/**
  * Opens a transport for a stored device id: the wired HID transport for
  * USB-paired wallets (Android only), the BLE transport otherwise.
  *
@@ -34,7 +72,11 @@ export const openLedgerTransport = async (deviceId: string): Promise<Transport> 
     if (Platform.OS !== 'android') {
       throw new RainbowError('[ledger]: USB Ledger connections are only supported on Android');
     }
-    return TransportHID.create();
+    if (currentHidTransport) {
+      await closeHidTransport(currentHidTransport);
+    }
+    currentHidTransport = await TransportHID.create();
+    return currentHidTransport;
   }
   return TransportBLE.open(deviceId);
 };
@@ -81,6 +123,9 @@ export const getEthApp = async (deviceId: string) => {
   return eth;
 };
 
+const LEDGER_CONNECTION_TIMEOUT_MESSAGE = '[ledger]: Ledger connection check timed out';
+const LEDGER_CONNECTION_CHECK_TIMEOUT_MS = time.seconds(15);
+
 export const checkLedgerConnection = async ({
   transport,
   deviceId,
@@ -94,18 +139,31 @@ export const checkLedgerConnection = async ({
 }) => {
   const ethApp = new AppEth(transport);
   const path = getHdPath({ type: WalletLibraryType.ledger, index: 1 });
-  ethApp
-    .getAddress(path)
-    .then(res => {
+  // The HID transport's exchange has no deadline at the JS layer, so a
+  // device that never answers (e.g. the APDU went to the wrong USB
+  // interface) leaves this promise — and the caller's UI — pending forever.
+  // Race the check against a timeout so that failure surfaces through the
+  // error callback, as a disconnect, instead of silently hanging.
+  withTimeout(ethApp.getAddress(path), LEDGER_CONNECTION_CHECK_TIMEOUT_MS, LEDGER_CONNECTION_TIMEOUT_MESSAGE)
+    .then(() => {
       logger.debug(`[ledger]: ledger is ready`, {});
       successCallback?.(deviceId);
     })
-    .catch(e => {
-      const errorType = ledgerErrorHandler(e);
+    .catch(async e => {
+      const errorType = e?.message === LEDGER_CONNECTION_TIMEOUT_MESSAGE ? LEDGER_ERROR_CODES.DISCONNECTED : ledgerErrorHandler(e);
       logger.warn('[ledger] - ledger is not ready', {
         errorType: errorType,
         error: e,
       });
+      if (errorType === LEDGER_ERROR_CODES.DISCONNECTED) {
+        // A failed or timed-out exchange leaves the native USB device in
+        // an unknown state (its read loop cannot recover), so drop the
+        // transport and let the next open start from a clean claim.
+        // Device-status errors (NO_ETH_APP / OFF_OR_LOCKED) mean the
+        // device answered and the transport is healthy, so it is kept
+        // for the next poll. No-op for BLE transports.
+        await closeLedgerTransport(transport);
+      }
       errorCallback?.(errorType);
     });
 };

@@ -1,0 +1,85 @@
+diff --git a/node_modules/@ledgerhq/react-native-hid/android/src/main/java/com/ledgerwallet/hid/HIDDevice.java b/node_modules/@ledgerhq/react-native-hid/android/src/main/java/com/ledgerwallet/hid/HIDDevice.java
+index d19edd9..830600e 100644
+--- a/node_modules/@ledgerhq/react-native-hid/android/src/main/java/com/ledgerwallet/hid/HIDDevice.java
++++ b/node_modules/@ledgerhq/react-native-hid/android/src/main/java/com/ledgerwallet/hid/HIDDevice.java
+@@ -30,7 +30,17 @@ public class HIDDevice {
+ 
+     public HIDDevice(UsbManager manager, UsbDevice device) {
+ 
+-        UsbInterface dongleInterface = device.getInterface(0);
++        UsbInterface dongleInterface = null;
++        for (int i = 0; i < device.getInterfaceCount(); i++) {
++            UsbInterface candidate = device.getInterface(i);
++            if (candidate.getInterfaceClass() == UsbConstants.USB_CLASS_HID) {
++                dongleInterface = candidate;
++                break;
++            }
++        }
++        if (dongleInterface == null) {
++            dongleInterface = device.getInterface(0);
++        }
+         UsbEndpoint in = null;
+         UsbEndpoint out = null;
+         for (int i = 0; i < dongleInterface.getEndpointCount(); i++) {
+@@ -77,7 +87,7 @@ public class HIDDevice {
+                             request.close();
+                             throw new Exception("I/O error");
+                         }
+-                        connection.requestWait();
++                        awaitTransfer();
+                         offset += blockSize;
+                     }
+                     ByteBuffer responseBuffer = ByteBuffer.allocate(HID_BUFFER_SIZE);
+@@ -94,7 +104,7 @@ public class HIDDevice {
+                             request.close();
+                             throw new Exception("I/O error");
+                         }
+-                        connection.requestWait();
++                        awaitTransfer();
+                         responseBuffer.rewind();
+                         responseBuffer.get(transferBuffer, 0, HID_BUFFER_SIZE);
+                         response.write(transferBuffer, 0, HID_BUFFER_SIZE);
+@@ -142,7 +152,19 @@ public class HIDDevice {
+         this.debug = debugFlag;
+     }
+ 
++    // requestWait() without a timeout blocks forever when the device never
++    // answers (e.g. the APDU was written to the wrong USB interface), which
++    // leaves the JS promise unsettled and the UI silently stuck. Bound every
++    // wait and surface the same "I/O error" the rest of this class throws;
++    // the JS layer maps it to its DisconnectedDevice error path.
++    private void awaitTransfer() throws Exception {
++        if (connection.requestWait(USB_REQUEST_TIMEOUT_MS) == null) {
++            throw new Exception("I/O error");
++        }
++    }
++
+     private static final int HID_BUFFER_SIZE = 64;
+     private static final int LEDGER_DEFAULT_CHANNEL = 1;
++    private static final long USB_REQUEST_TIMEOUT_MS = 60000;
+ 
+ }
+diff --git a/node_modules/@ledgerhq/react-native-hid/android/src/main/java/com/ledgerwallet/hid/ReactHIDModule.java b/node_modules/@ledgerhq/react-native-hid/android/src/main/java/com/ledgerwallet/hid/ReactHIDModule.java
+index 349bf39..35cbb81 100644
+--- a/node_modules/@ledgerhq/react-native-hid/android/src/main/java/com/ledgerwallet/hid/ReactHIDModule.java
++++ b/node_modules/@ledgerhq/react-native-hid/android/src/main/java/com/ledgerwallet/hid/ReactHIDModule.java
+@@ -9,6 +9,7 @@ import android.hardware.usb.UsbDevice;
+ import android.hardware.usb.UsbManager;
+ 
+ import androidx.annotation.NonNull;
++import androidx.core.content.ContextCompat;
+ 
+ import com.facebook.react.bridge.Arguments;
+ import com.facebook.react.bridge.Promise;
+@@ -213,7 +214,10 @@ public class ReactHIDModule extends ReactContextBaseJavaModule {
+                 unregisterReceiver(this);
+             }
+         };
+-        getReactApplicationContext().registerReceiver(receiver, intFilter);
++        // ACTION_USB_PERMISSION is an app-defined broadcast, not a system
++        // broadcast: for targetSdk >= 34 the flagless registerReceiver call
++        // throws SecurityException before the permission dialog ever shows.
++        ContextCompat.registerReceiver(getReactApplicationContext(), receiver, intFilter, ContextCompat.RECEIVER_NOT_EXPORTED);
+     }
+ 
+     private void unregisterReceiver(BroadcastReceiver receiver) {
