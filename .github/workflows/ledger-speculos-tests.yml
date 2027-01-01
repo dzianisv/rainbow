@@ -77,8 +77,8 @@ jobs:
           docker run --rm -v "$PWD/app-ethereum:/app" \
             ghcr.io/ledgerhq/ledger-app-builder/ledger-app-builder:latest \
             bash -c 'cd /app && SDK="${NANOSP_SDK:-${NANOS2_SDK:-}}" && \
-              echo "building with BOLOS_SDK=$SDK" && \
-              BOLOS_SDK="$SDK" make -j"$(nproc)"'
+              echo "building with BOLOS_SDK=$SDK TARGET=nanosp" && \
+              BOLOS_SDK="$SDK" make -j"$(nproc)" TARGET=nanosp'
           ELF=$(find app-ethereum -name 'app.elf' | head -1)
           if [ -z "$ELF" ]; then
             echo "::error::app.elf not produced by the app-ethereum build"
