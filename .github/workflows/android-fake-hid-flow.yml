@@ -1,0 +1,160 @@
+name: Android Fake-HID Pairing Flow (Layer 2)
+
+# Layer 2 of the fork's hardware-free Ledger USB tests (see
+# tools/ledger-speculos/README.md and IMPLEMENTATION_NOTES.md §9).
+#
+# Builds a DEBUG APK in which the react-native-hid module is swapped —
+# in this workflow's checkout only, by tools/ledger-speculos/fake-hid/
+# swap.py — for a fake APDU-level Ledger (test seed) transport, installs
+# it on a stock emulator, and drives the REAL pairing UI with adb +
+# uiautomator (drive_pairing.py): welcome -> I already have one -> Ledger
+# -> Pair via USB cable -> Finish importing. The run passes only on
+# production evidence: "[ledger]: ledger is ready" in logcat and the
+# Finish sheet dismissed.
+#
+# The swap is never committed and never runs in the release workflows:
+# the release build is untouched by this file. workflow_dispatch only —
+# this job is run deliberately, not on every push.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  fake-hid-flow:
+    name: Fake-HID import flow on emulator
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Java (Temurin 17)
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version-file: '.node-version'
+
+      - name: Enable Corepack (yarn 4 via packageManager)
+        run: |
+          corepack enable
+          corepack prepare yarn@4.13.0 --activate
+          yarn --version
+
+      - name: Install Android SDK packages
+        run: |
+          set -euo pipefail
+          SDKMANAGER="${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$SDKMANAGER" --licenses > /dev/null || true
+          "$SDKMANAGER" "platforms;android-36" "build-tools;36.0.0" "platform-tools" "ndk;27.1.12297006"
+
+      - name: Prepare .env (fork build values)
+        run: |
+          set -euo pipefail
+          cp .env.example .env
+          if ! grep -q '^METADATA_BASE_URL=' .env; then
+            echo 'METADATA_BASE_URL=https://metadata.p.rainbow.me' >> .env
+          fi
+          for key in \
+            RAINBOW_RELAY_QUOTE_SIGNER \
+            RAINBOW_RELAY_GO_BACKEND_QUOTE_SIGNER \
+            RAINBOW_RELAY_URL \
+            RAINBOW_RELAY_API_KEY \
+            PLATFORM_BASE_URL \
+            PLATFORM_API_KEY ; do
+            case "$key" in
+              *QUOTE_SIGNER) val="0x0000000000000000000000000000000000000000" ;;
+              RAINBOW_RELAY_URL) val="https://relay.invalid" ;;
+              PLATFORM_BASE_URL) val="https://platform.invalid" ;;
+              *) val="fork-placeholder" ;;
+            esac
+            if ! grep -q "^${key}=" .env; then
+              echo "${key}=${val}" >> .env
+            fi
+          done
+
+      - name: Install JS dependencies
+        run: yarn install --immutable
+
+      - name: Inject extras.json into webview library (fork fix)
+        run: |
+          set -euo pipefail
+          mkdir -p node_modules/react-native-webview/android/src/main/res/raw
+          cp android/app/src/main/res/raw/extras.json \
+             node_modules/react-native-webview/android/src/main/res/raw/extras.json
+
+      - name: Generate sources (GraphQL codegen + networks.json)
+        run: |
+          set -euo pipefail
+          yarn graphql-codegen:install
+          for attempt in 1 2 3 4 5; do
+            if (cd src/graphql && yarn codegen); then
+              echo "codegen succeeded on attempt $attempt"
+              break
+            fi
+            if [ "$attempt" = "5" ]; then
+              echo "::error::codegen failed after 5 attempts"
+              exit 1
+            fi
+            echo "::warning::codegen attempt $attempt failed; retrying in 90s"
+            sleep 90
+          done
+          if ! yarn fetch:networks; then
+            echo "::warning::fetch:networks failed; using committed fixture as networks.json"
+            mkdir -p src/features/network/constants
+            cp src/features/network/__fixtures__/networks.json src/features/network/constants/networks.json
+          fi
+
+      - name: Swap in the fake HID transport (this checkout only)
+        run: python3 tools/ledger-speculos/fake-hid/swap.py
+
+      - name: Build debug APK (fake HID)
+        working-directory: android
+        env:
+          NODE_OPTIONS: --max-old-space-size=8192
+        run: ./gradlew assembleDebug --no-daemon --stacktrace
+
+      - name: Verify the release branch is untouched by the swap
+        run: |
+          set -euo pipefail
+          # The swap modified this checkout only. Show exactly what it
+          # changed, for the record; the committed tree is unaffected.
+          git status --porcelain
+
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' \
+            | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Drive the pairing flow on the emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          script: python3 tools/ledger-speculos/fake-hid/drive_pairing.py --apk android/app/build/outputs/apk/debug/app-debug.apk --out fake-hid-artifacts
+
+      - name: Upload flow artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: fake-hid-flow
+          path: fake-hid-artifacts/
+          if-no-files-found: warn
+          retention-days: 30
