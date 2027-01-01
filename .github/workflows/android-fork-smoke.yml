@@ -51,6 +51,54 @@ jobs:
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
 
+      - name: Write smoke check script
+        run: |
+          cat > smoke-check.sh <<'EOS'
+          #!/usr/bin/env bash
+          # Runs inside the android-emulator-runner step (adb on PATH, emulator up).
+          # NOTE: the runner executes a multi-line `script:` block line-by-line via
+          # separate sh -c calls, which breaks if/fi blocks (seen in run
+          # 53119318957: "Syntax error: end of file unexpected (expecting fi)" and a
+          # spuriously empty one-shot pidof). So the whole check lives in this file
+          # and the workflow's script: is the single line `bash smoke-check.sh`.
+          set -u
+          echo "=== installing $APK_PATH"
+          adb install -r "$APK_PATH" || { echo "::error::adb install failed"; exit 1; }
+          adb logcat -c || true
+          echo "=== launching me.rainbow"
+          adb shell monkey -p me.rainbow -c android.intent.category.LAUNCHER 1 || true
+          PID=""
+          for i in $(seq 1 18); do
+            sleep 5
+            PID=$(adb shell pidof me.rainbow 2>/dev/null | tr -d '\r' || true)
+            if [ -n "$PID" ]; then
+              echo "me.rainbow alive pid=$PID (after $((i*5))s)"
+              break
+            fi
+            echo "waiting for me.rainbow process... attempt $i"
+          done
+          sleep 10
+          PID=$(adb shell pidof me.rainbow 2>/dev/null | tr -d '\r' || true)
+          echo "final me.rainbow pid: '${PID}'"
+          adb exec-out screencap -p > smoke/screenshot.png || true
+          adb logcat -d > smoke/logcat.txt || true
+          FAIL=0
+          if [ -z "$PID" ]; then
+            echo "::error::me.rainbow process is NOT running after launch"
+            FAIL=1
+          fi
+          if grep -q "FATAL EXCEPTION" smoke/logcat.txt && grep -q "Process: me.rainbow" smoke/logcat.txt; then
+            echo "::error::FATAL EXCEPTION for me.rainbow in logcat:"
+            grep -A30 "FATAL EXCEPTION" smoke/logcat.txt | head -60
+            FAIL=1
+          fi
+          if [ "$FAIL" = "1" ]; then
+            exit 1
+          fi
+          echo "smoke passed: app process alive, no FATAL for me.rainbow"
+          EOS
+          chmod +x smoke-check.sh
+
       - name: Launch app on emulator
         uses: reactivecircus/android-emulator-runner@v2
         with:
@@ -60,36 +108,7 @@ jobs:
           profile: pixel_6
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
-          script: |
-            set -u
-            echo "=== installing $APK_PATH"
-            adb install -r "$APK_PATH"
-            adb logcat -c || true
-            echo "=== launching me.rainbow"
-            adb shell monkey -p me.rainbow -c android.intent.category.LAUNCHER 1
-            sleep 25
-            PID=$(adb shell pidof me.rainbow || true)
-            echo "me.rainbow pid after launch: '${PID}'"
-            adb exec-out screencap -p > smoke/screenshot.png || true
-            adb logcat -d > smoke/logcat.txt || true
-            FAIL=0
-            if [ -z "$PID" ]; then
-              echo "::error::me.rainbow process is NOT running after launch"
-              FAIL=1
-            fi
-            if grep -q "FATAL EXCEPTION" smoke/logcat.txt && grep -q "me.rainbow" smoke/logcat.txt; then
-              echo "::error::FATAL EXCEPTION involving me.rainbow found in logcat:"
-              grep -B2 -A30 "FATAL EXCEPTION" smoke/logcat.txt | head -120
-              FAIL=1
-            fi
-            echo "=== logcat tail"
-            tail -50 smoke/logcat.txt || true
-            if [ "$FAIL" = "1" ]; then
-              echo "SMOKE_RESULT=crash" >> "$GITHUB_ENV"
-              exit 1
-            fi
-            echo "SMOKE_RESULT=alive pid=${PID}" >> "$GITHUB_ENV"
-            echo "smoke passed: app process alive, no FATAL for me.rainbow"
+          script: bash smoke-check.sh
 
       - name: Upload smoke artifacts
         if: always()
