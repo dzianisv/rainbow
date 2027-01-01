@@ -138,7 +138,13 @@ jobs:
           SENTRY_DISABLE_AUTO_UPLOAD: "true"
           SENTRY_DISABLE_NATIVE_DEBUG_UPLOAD: "true"
         run: |
+          # -x uploadSentryNativeSymbolsForRelease: the io.sentry.android
+          # Gradle plugin task (app build.gradle sets uploadNativeSymbols =
+          # true) also needs Rainbow's Sentry auth token and runs AFTER
+          # packageRelease; excluding it in CI leaves the APK untouched
+          # (run 53104393527 failed only on that task).
           ./gradlew assembleRelease --no-daemon --stacktrace \
+            -x uploadSentryNativeSymbolsForRelease \
             -PRNEF_UPLOAD_STORE_FILE="$RUNNER_TEMP/rainbow-ci.keystore" \
             -PRNEF_UPLOAD_STORE_PASSWORD=androidci \
             -PRNEF_UPLOAD_KEY_ALIAS=rainbow-ci \
@@ -215,9 +221,9 @@ jobs:
           factory injected from their internal repos) is replaced in this
           fork by a stub that builds a plain default OkHttp client — any
           internal-network customisations of the private module are absent.
-          Sentry source-map upload is disabled in this build (no auth token
-          for Rainbow's Sentry org), so crash reports from it would not be
-          symbolicated there.
+          Sentry source-map and native-symbol uploads are disabled in this
+          build (no auth token for Rainbow's Sentry org), so crash reports
+          from it would not be symbolicated there.
 
           ### Install & test (Pixel 9a + Nano S Plus)
           1. Download the APK asset below and install it on the phone
