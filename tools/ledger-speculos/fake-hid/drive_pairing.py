@@ -343,9 +343,19 @@ def main() -> int:
         # Already tapped Finish via the direct step.
         return finish_and_assert(driver)
 
-    # 4. Signing sheet -> "Finish importing". The fake HID listen()
-    # fires 'add' immediately, so the search sheet hands over at once.
-    if not step(["finish importing"], None, "signing-sheet", timeout=90):
+    # 4. "Device connected" sheet (the fake's listen 'add' was picked
+    # up — this is the enable-blind-signing sheet Den saw on hardware)
+    # -> "Next". Button centre from the run-53175748454 screenshot:
+    # primary button spans y≈1940-2085 at 1080x2400.
+    if not step(["next"], (540, 2010), "device-connected", timeout=90):
+        print("::error::'Device connected / Next' step failed")
+        return 1
+
+    # 5. Signing sheet -> "Finish importing". Coordinates are the same
+    # bottom primary-button slot every sheet in this flow uses
+    # (540,2010); the after-finish screenshot + logcat assertion judge
+    # whether it landed.
+    if not step(["finish importing"], (540, 2010), "signing-sheet", timeout=90):
         print("::error::'Finish importing' step failed")
         return 1
 
