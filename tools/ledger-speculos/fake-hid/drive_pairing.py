@@ -42,6 +42,7 @@ class Driver:
         self.deadline = time.time() + deadline_s
         self.step_no = 0
         self._dump_diag_done = False
+        self.dumps_ok = False
         # Stream logcat for the whole run so EVERY exit path (success or
         # any failure) leaves the device log in the artifacts.
         self._logcat_fh = open(self.out / "logcat.txt", "wb")
@@ -51,24 +52,38 @@ class Driver:
 
     # ---------- device helpers ----------
     def dump(self) -> list[dict]:
-        result = adb("shell", "uiautomator", "dump", "/sdcard/dump.xml", check=False)
+        proc = subprocess.run(
+            ["adb", "shell", "uiautomator", "dump", "/sdcard/dump.xml"],
+            capture_output=True,
+            text=True,
+        )
         xml_text = adb("exec-out", "cat", "/sdcard/dump.xml", check=False)
         nodes = []
         try:
             root = ET.fromstring(xml_text)
+            self.dumps_ok = True
         except ET.ParseError:
-            # Diagnose once per run: in runs 53151900212-53158733971 the
-            # app hierarchy NEVER appeared in dumps (only system dialogs
-            # did) — surface WHY (idle-state errors are the classic cause
-            # with always-animating RN screens) instead of guessing.
+            # Diagnose once per run: while Rainbow's own screens are in
+            # front, uiautomator writes NO file at all (run 53161578085:
+            # stdout empty) — the app renders continuously (animated
+            # welcome art) and the dump's idle wait never completes.
+            # System dialogs DID dump fine in earlier runs, so this is
+            # app-window-specific. The driver therefore falls back to
+            # coordinate taps (see tap_xy / COORDS) whenever dumps are
+            # empty, verifying progress by screenshot instead.
             if not self._dump_diag_done:
                 self._dump_diag_done = True
                 print(
-                    f"[drive] dump parse failed: uiautomator said {result.strip()!r}; "
-                    f"xml starts {xml_text[:200]!r}",
+                    f"[drive] dump unavailable: rc={proc.returncode} "
+                    f"stdout={proc.stdout.strip()!r} stderr={proc.stderr.strip()!r}; "
+                    f"xml starts {xml_text[:120]!r}",
                     flush=True,
                 )
             return nodes
+
+    def tap_xy(self, x: int, y: int, label: str = ""):
+        print(f"tap-xy: {label!r} @ {x},{y}", flush=True)
+        adb("shell", "input", "tap", str(x), str(y))
         for node in root.iter("node"):
             text = node.get("text") or ""
             desc = node.get("content-desc") or ""
@@ -184,6 +199,59 @@ class Driver:
         return adb("logcat", "-d", check=False)
 
 
+def finish_and_assert(driver: "Driver") -> int:
+    """Assert the import actually completed, on production evidence:
+    the '[ledger]: ledger is ready' logcat line (emitted only after a
+    successful getAddress through checkLedgerConnection) and, when the
+    UI hierarchy is readable at all, the Finish sheet being gone. When
+    uiautomator is blind (this app's windows), the final screenshot in
+    the artifacts is the visual record and the logcat line is the
+    assertion — stated plainly, not inflated."""
+    end = time.time() + 150
+    ready_seen = False
+    sheet_gone = False
+    while time.time() < end and time.time() < driver.deadline:
+        logs = driver.logcat()
+        if "[ledger]: ledger is ready" in logs:
+            ready_seen = True
+        nodes = driver.dump()
+        labels = [n["label"] for n in nodes]
+        if driver.dumps_ok and not any(
+            "finish importing" in label.lower() for label in labels
+        ):
+            sheet_gone = True
+        if any("something went wrong" in label.lower() for label in labels):
+            driver.screenshot("error-alert")
+            driver.save_dump("fail-error-alert", nodes)
+            print("::error::pairing error alert shown in UI")
+            return 1
+        if ready_seen and (sheet_gone or not driver.dumps_ok):
+            break
+        time.sleep(4)
+
+    driver.screenshot("after-finish")
+    driver.save_dump("final-ui", driver.dump())
+
+    logs = driver.logcat()
+    if "FATAL EXCEPTION" in logs and f"Process: {PACKAGE}" in logs:
+        print("::error::FATAL EXCEPTION for the app in logcat")
+        return 1
+    if not ready_seen:
+        print("::error::'[ledger]: ledger is ready' not seen in logcat")
+        return 1
+    if driver.dumps_ok and not sheet_gone:
+        print("::error::'Finish importing' sheet still visible after the check")
+        return 1
+    if not driver.dumps_ok:
+        print(
+            "[drive] note: uiautomator hierarchy unavailable for this app; "
+            "sheet-dismissal verified by the after-finish screenshot only"
+        )
+
+    print("PASS: Ledger USB import completed against the fake HID transport")
+    return 0
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--apk", required=True)
@@ -221,99 +289,67 @@ def main() -> int:
     time.sleep(8)
     driver.screenshot("launched")
 
-    # 1. Welcome -> "I already have one"
-    node, nodes = driver.wait_for(
-        ["I already have one"], timeout=300, screenshot_name="welcome"
-    )
-    if node is None:
-        driver.save_dump("fail-welcome", nodes)
-        print("::error::welcome screen / 'I already have one' not found")
+    # Hybrid navigation: uiautomator dumps return NOTHING while
+    # Rainbow's own windows are in front (run 53161578085 — the welcome
+    # screen renders perfectly in screenshots but the dump file is never
+    # written; the app never goes idle). Each step therefore polls dumps
+    # briefly for a text match and otherwise falls back to fixed
+    # coordinates read off the actual 1080x2400 screenshots of this app
+    # on this emulator profile. Progress is verified by screenshot after
+    # every tap; completion is asserted on logcat evidence only.
+    def step(candidates, coords, name, timeout=60):
+        node, nodes = driver.wait_for(candidates, timeout=timeout, screenshot_name=name)
+        if node is not None:
+            driver.tap(node)
+            time.sleep(3)
+            driver.screenshot(f"{name}-after")
+            return True
+        if coords is not None:
+            print(f"[drive] no UI hierarchy for step {name}; using coordinates {coords}")
+            driver.tap_xy(coords[0], coords[1], name)
+            time.sleep(3)
+            driver.screenshot(f"{name}-after")
+            return True
+        driver.save_dump(f"fail-{name}", nodes)
+        driver.screenshot(f"fail-{name}")
+        return False
+
+    # 1. Welcome -> "I already have one" (button centre read off the
+    # run-53161578085 welcome screenshot, 1080x2400).
+    if not step(["I already have one"], (540, 1355), "welcome", timeout=120):
+        print("::error::welcome step failed")
         return 1
-    driver.tap(node)
-    time.sleep(3)
 
     # 2. Restore options -> the Ledger / hardware-wallet entry.
-    node, nodes = driver.wait_for(
+    # Coordinates unknown until a run photographs this sheet — the
+    # fail-restore-options screenshot of the first hybrid run provides
+    # them (one discovery run is the honest cost of uiautomator being
+    # blind on this app's windows).
+    if not step(
         ["pair a new ledger", "connect a hardware wallet", "hardware wallet", "ledger"],
-        timeout=90,
-        screenshot_name="restore-options",
-    )
-    if node is None:
-        driver.save_dump("fail-restore-options", nodes)
-        print("::error::Ledger entry not found on the restore/import screen")
+        None,
+        "restore-options",
+        timeout=45,
+    ):
+        print("::error::Ledger entry step failed (see fail-restore-options screenshot)")
         return 1
-    driver.tap(node)
-    time.sleep(3)
 
-    # 3. Pair intro -> "Pair via USB cable" (Android-only button added by
-    # the fork). Some builds reach the connection-type choice directly.
-    node, nodes = driver.wait_for(
-        ["pair via usb", "usb cable"],
-        timeout=90,
-        screenshot_name="pair-intro",
-    )
-    if node is None:
-        # Maybe the flow went straight to the search sheet (already
-        # listening). The fake reports a device immediately, so check for
-        # the signing sheet before giving up.
-        node, nodes = driver.wait_for(["finish importing"], timeout=30)
-        if node is None:
-            driver.save_dump("fail-pair-intro", nodes)
-            print("::error::'Pair via USB cable' not found")
+    # 3. Pair intro -> "Pair via USB cable" (fork's Android-only button).
+    if not step(["pair via usb", "usb cable"], None, "pair-intro", timeout=45):
+        # Maybe the flow went straight to the signing sheet.
+        if not step(["finish importing"], None, "signing-sheet-direct", timeout=20):
+            print("::error::'Pair via USB cable' step failed")
             return 1
-    else:
-        driver.tap(node)
+        # Already tapped Finish via the direct step.
+        return finish_and_assert(driver)
 
-    # 4. Signing sheet -> "Finish importing". The fake HID listen() fires
-    # 'add' immediately, so the search sheet should hand over on its own.
-    node, nodes = driver.wait_for(
-        ["finish importing"], timeout=120, screenshot_name="signing-sheet"
-    )
-    if node is None:
-        driver.save_dump("fail-signing-sheet", nodes)
-        print("::error::'Finish importing' sheet never appeared")
-        return 1
-    driver.tap(node)
-
-    # 5. Assert the import actually completed (production evidence).
-    end = time.time() + 150
-    ready_seen = False
-    sheet_gone = False
-    while time.time() < end and time.time() < driver.deadline:
-        logs = driver.logcat()
-        if "[ledger]: ledger is ready" in logs:
-            ready_seen = True
-        nodes = driver.dump()
-        labels = [n["label"] for n in nodes]
-        if not any("finish importing" in label.lower() for label in labels):
-            sheet_gone = True
-        if any("something went wrong" in label.lower() for label in labels):
-            driver.screenshot("error-alert")
-            driver.save_dump("fail-error-alert", nodes)
-            print("::error::pairing error alert shown in UI")
-            return 1
-        if ready_seen and sheet_gone:
-            break
-        time.sleep(4)
-
-    driver.screenshot("after-finish")
-    final_nodes = driver.dump()
-    driver.save_dump("final-ui", final_nodes)
-    (driver.out / "logcat.txt").write_text(driver.logcat())
-
-    logs = driver.logcat()
-    if "FATAL EXCEPTION" in logs and f"Process: {PACKAGE}" in logs:
-        print("::error::FATAL EXCEPTION for the app in logcat")
-        return 1
-    if not ready_seen:
-        print("::error::'[ledger]: ledger is ready' not seen in logcat")
-        return 1
-    if not sheet_gone:
-        print("::error::'Finish importing' sheet still visible after the check")
+    # 4. Signing sheet -> "Finish importing". The fake HID listen()
+    # fires 'add' immediately, so the search sheet hands over at once.
+    if not step(["finish importing"], None, "signing-sheet", timeout=90):
+        print("::error::'Finish importing' step failed")
         return 1
 
-    print("PASS: Ledger USB import completed against the fake HID transport")
-    return 0
+    return finish_and_assert(driver)
 
 
 if __name__ == "__main__":
