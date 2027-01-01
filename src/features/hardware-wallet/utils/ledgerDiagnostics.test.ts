@@ -71,9 +71,19 @@ describe('ledgerDiagnostics ring buffer', () => {
 
   it('serializes errors as name + message (with constructor when it differs)', () => {
     expect(serializeErrorForDiagnostics(new Error('boom'))).toBe('Error: boom');
+    // A plain Error re-labelled with a custom name keeps both pieces of
+    // information: the JS-visible name and the actual constructor.
     const named = new Error('gone');
     named.name = 'DisconnectedDevice';
-    expect(serializeErrorForDiagnostics(named)).toBe('DisconnectedDevice: gone');
+    expect(serializeErrorForDiagnostics(named)).toBe('DisconnectedDevice (Error): gone');
+    // A real subclass whose name matches its constructor collapses to one.
+    class DisconnectedDevice extends Error {
+      constructor(message: string) {
+        super(message);
+        this.name = 'DisconnectedDevice';
+      }
+    }
+    expect(serializeErrorForDiagnostics(new DisconnectedDevice('gone'))).toBe('DisconnectedDevice: gone');
     expect(serializeErrorForDiagnostics('plain')).toBe('plain');
   });
 
