@@ -203,6 +203,10 @@ jobs:
           The same applies to the dApp browser's `extras.json` domain
           allowlist, which upstream injects from a private repo: this build
           carries the committed empty placeholder, so that allowlist is empty.
+          Likewise, upstream's private `CustomNetworkModule` (an OkHttp
+          factory injected from their internal repos) is replaced in this
+          fork by a stub that builds a plain default OkHttp client — any
+          internal-network customisations of the private module are absent.
 
           ### Install & test (Pixel 9a + Nano S Plus)
           1. Download the APK asset below and install it on the phone
