@@ -48,13 +48,19 @@ vi.mock('@ledgerhq/react-native-hw-transport-ble', () => ({
 // them, and the DSN is a syntactically valid but non-routable example so
 // the reporting gate (isLedgerSentryConfigured) is open for the test.
 const mockCaptureException = vi.hoisted(() => vi.fn());
-vi.mock('@sentry/react-native', async importOriginal => {
-  // Spread the real module (it loads fine in this environment and other
-  // graph modules use more of its surface) and override only the capture
-  // entry point, so tests record events instead of sending them.
-  const actual = (await importOriginal()) as Record<string, unknown>;
-  return { ...actual, captureException: mockCaptureException };
-});
+vi.mock('@sentry/react-native', () => ({
+  // Full factory mock (importOriginal breaks: the real module's RN
+  // promise-polyfill chain does not resolve under vitest's ESM mocking
+  // pipeline). The surface below is every member the import graph uses;
+  // only captureException is asserted — it records instead of sending.
+  captureException: mockCaptureException,
+  captureMessage: vi.fn(),
+  addBreadcrumb: vi.fn(),
+  init: vi.fn(),
+  setUser: vi.fn(),
+  wrap: (component: unknown) => component,
+  ErrorBoundary: (props: { children?: unknown }) => props.children ?? null,
+}));
 // Every key any module in the import graph reads from react-native-dotenv
 // must exist on the mock (vitest throws on a missing export); in the real
 // Node test env they are all undefined, so they are undefined here too —
