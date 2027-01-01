@@ -92,7 +92,23 @@ jobs:
         run: |
           set -euo pipefail
           yarn graphql-codegen:install
-          (cd src/graphql && yarn codegen)
+          # The ENS schema comes from TheGraph's legacy hosted endpoint on a
+          # shared community key, which rate-limits intermittently ("Rate-limit
+          # on ensdomains/ens community key exceeded" — failed runs
+          # 53099418234 / 53099393929 after succeeding twice). Upstream uses a
+          # private gateway API key we don't have; retry instead.
+          for attempt in 1 2 3 4 5; do
+            if (cd src/graphql && yarn codegen); then
+              echo "codegen succeeded on attempt $attempt"
+              break
+            fi
+            if [ "$attempt" = "5" ]; then
+              echo "::error::codegen failed after 5 attempts"
+              exit 1
+            fi
+            echo "::warning::codegen attempt $attempt failed; retrying in 90s"
+            sleep 90
+          done
           if ! yarn fetch:networks; then
             echo "::warning::fetch:networks failed; using committed fixture as networks.json"
             mkdir -p src/features/network/constants
