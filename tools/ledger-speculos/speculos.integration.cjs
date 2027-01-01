@@ -76,7 +76,7 @@ async function pollScreen() {
   const body = await res.text();
   const trimmed = body.trim();
   if (!trimmed) return [];
-  if (trimmed.startsWith('[')) {
+  if (trimmed.startsWith('[') || trimmed.startsWith('{')) {
     const parsed = JSON.parse(trimmed);
     const list = Array.isArray(parsed) ? parsed : parsed.events ?? [];
     return list.filter(e => typeof e?.text === 'string');
