@@ -55,26 +55,123 @@ async function pressButton(which) {
   if (!res.ok) throw new Error(`Speculos button ${which} failed: HTTP ${res.status}`);
 }
 
-// Drive an on-device confirmation flow: walk review screens with RIGHT,
-// confirm with BOTH, until the pending APDU promise settles. Extra presses
-// after settlement are impossible (loop exits), and presses on review
-// screens are the app's normal navigation.
-async function driveConfirmation(isSettled, timeoutMs = 60_000) {
-  const deadline = Date.now() + timeoutMs;
-  let rights = 0;
-  while (!isSettled() && Date.now() < deadline) {
-    if (rights < 12) {
-      await pressButton('right');
-      rights += 1;
-    } else {
-      await pressButton('both');
+async function tapAt(x, y) {
+  const res = await fetch(`${API_URL}/finger`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ action: 'press-and-release', x: Math.round(x), y: Math.round(y) }),
+  });
+  if (!res.ok) throw new Error(`Speculos finger tap failed: HTTP ${res.status}`);
+}
+
+// Subscribe to Speculos' /events stream and maintain the current screen's
+// text elements ({text, x, y, w, h}); a `clear` event resets the screen.
+// The stream framing is not assumed: complete JSON objects are extracted
+// from the raw byte stream by brace matching.
+function startScreenTracker() {
+  const screen = { elements: [] };
+  const controller = new AbortController();
+  (async () => {
+    try {
+      const res = await fetch(`${API_URL}/events`, { signal: controller.signal });
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = '';
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        for (;;) {
+          const start = buffer.indexOf('{');
+          if (start < 0) {
+            buffer = '';
+            break;
+          }
+          let depth = 0;
+          let end = -1;
+          for (let i = start; i < buffer.length; i += 1) {
+            if (buffer[i] === '{') depth += 1;
+            else if (buffer[i] === '}') {
+              depth -= 1;
+              if (depth === 0) {
+                end = i;
+                break;
+              }
+            }
+          }
+          if (end < 0) break;
+          const raw = buffer.slice(start, end + 1);
+          buffer = buffer.slice(end + 1);
+          try {
+            const event = JSON.parse(raw);
+            if (event.clear) screen.elements = [];
+            else if (typeof event.text === 'string') screen.elements.push(event);
+          } catch {
+            // Not a text event object; ignore.
+          }
+        }
+      }
+    } catch {
+      // Stream aborted at teardown; tracking just stops.
     }
-    await sleep(700);
+  })();
+  return { screen, stop: () => controller.abort() };
+}
+
+// Drive an on-device confirmation flow until the pending APDU promise
+// settles, using the actual screen content (Nano S Plus / NBGL):
+//   - a visible "Accept and send" / "Approve" / "Sign" action is tapped
+//     directly (finger tap on its text element) — pressing BOTH on the
+//     final choice screen rejects instead (0x6985, seen in run
+//     53146698257 with the previous blind right/both strategy);
+//   - otherwise the review is paged with the RIGHT button;
+//   - if the screen stops changing, BOTH is pressed once (some NBGL
+//     screens validate the centered control with it).
+// The last screen's texts are logged on timeout to make failures
+// diagnosable from the CI log alone.
+async function driveConfirmation(isSettled, timeoutMs = 90_000) {
+  const { screen, stop } = startScreenTracker();
+  const deadline = Date.now() + timeoutMs;
+  let lastSignature = '';
+  let stagnantPolls = 0;
+  try {
+    while (!isSettled() && Date.now() < deadline) {
+      await sleep(600);
+      if (isSettled()) break;
+      const elements = screen.elements;
+      const signature = elements.map(e => e.text).join('|');
+      const accept = elements.find(e =>
+        /accept and send|approve|confirm|^sign$|sign message/i.test(e.text),
+      );
+      if (accept) {
+        console.log(`[drive] tapping action: ${JSON.stringify(accept.text)}`);
+        await tapAt(accept.x + (accept.w || 0) / 2, accept.y + (accept.h || 0) / 2);
+        lastSignature = '';
+        stagnantPolls = 0;
+        continue;
+      }
+      if (signature === lastSignature) {
+        stagnantPolls += 1;
+        if (stagnantPolls >= 4) {
+          console.log('[drive] screen stagnant; pressing both once');
+          await pressButton('both');
+          stagnantPolls = 0;
+        }
+      } else {
+        lastSignature = signature;
+        stagnantPolls = 0;
+        if (elements.length > 0) {
+          await pressButton('right');
+        }
+      }
+    }
+  } finally {
+    stop();
   }
-  // Final confirm attempt if we ran out of review screens.
-  for (let i = 0; i < 10 && !isSettled() && Date.now() < deadline; i += 1) {
-    await pressButton('both');
-    await sleep(700);
+  if (!isSettled()) {
+    console.log(
+      `[drive] TIMED OUT; last screen: ${JSON.stringify(screen.elements.map(e => e.text))}`,
+    );
   }
 }
 
