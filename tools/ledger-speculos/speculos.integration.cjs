@@ -64,58 +64,33 @@ async function tapAt(x, y) {
   if (!res.ok) throw new Error(`Speculos finger tap failed: HTTP ${res.status}`);
 }
 
-// Subscribe to Speculos' /events stream and maintain the current screen's
-// text elements ({text, x, y, w, h}); a `clear` event resets the screen.
-// The stream framing is not assumed: complete JSON objects are extracted
-// from the raw byte stream by brace matching.
-function startScreenTracker() {
-  const screen = { elements: [] };
-  const controller = new AbortController();
-  (async () => {
-    try {
-      const res = await fetch(`${API_URL}/events`, { signal: controller.signal });
-      const reader = res.body.getReader();
-      const decoder = new TextDecoder();
-      let buffer = '';
-      for (;;) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        buffer += decoder.decode(value, { stream: true });
-        for (;;) {
-          const start = buffer.indexOf('{');
-          if (start < 0) {
-            buffer = '';
-            break;
-          }
-          let depth = 0;
-          let end = -1;
-          for (let i = start; i < buffer.length; i += 1) {
-            if (buffer[i] === '{') depth += 1;
-            else if (buffer[i] === '}') {
-              depth -= 1;
-              if (depth === 0) {
-                end = i;
-                break;
-              }
-            }
-          }
-          if (end < 0) break;
-          const raw = buffer.slice(start, end + 1);
-          buffer = buffer.slice(end + 1);
-          try {
-            const event = JSON.parse(raw);
-            if (event.clear) screen.elements = [];
-            else if (typeof event.text === 'string') screen.elements.push(event);
-          } catch {
-            // Not a text event object; ignore.
-          }
-        }
+// Poll Speculos' REST API for the current screen's text elements
+// ({text, x, y, w, h}). GET /events?currentscreenonly=true is the
+// documented non-streaming mode; the streaming variant delivered no
+// events to a plain fetch client in run 53147083961, so this suite polls
+// instead. The response is either a JSON array or newline-delimited
+// JSON objects; both are parsed.
+async function pollScreen() {
+  const res = await fetch(`${API_URL}/events?currentscreenonly=true`);
+  if (!res.ok) throw new Error(`Speculos /events failed: HTTP ${res.status}`);
+  const body = await res.text();
+  const trimmed = body.trim();
+  if (!trimmed) return [];
+  if (trimmed.startsWith('[')) {
+    const parsed = JSON.parse(trimmed);
+    const list = Array.isArray(parsed) ? parsed : parsed.events ?? [];
+    return list.filter(e => typeof e?.text === 'string');
+  }
+  return trimmed
+    .split('\n')
+    .map(line => {
+      try {
+        return JSON.parse(line);
+      } catch {
+        return null;
       }
-    } catch {
-      // Stream aborted at teardown; tracking just stops.
-    }
-  })();
-  return { screen, stop: () => controller.abort() };
+    })
+    .filter(e => e && typeof e.text === 'string');
 }
 
 // Drive an on-device confirmation flow until the pending APDU promise
@@ -130,49 +105,70 @@ function startScreenTracker() {
 // The last screen's texts are logged on timeout to make failures
 // diagnosable from the CI log alone.
 async function driveConfirmation(isSettled, timeoutMs = 90_000) {
-  const { screen, stop } = startScreenTracker();
   const deadline = Date.now() + timeoutMs;
   let lastSignature = '';
   let stagnantPolls = 0;
-  try {
-    while (!isSettled() && Date.now() < deadline) {
-      await sleep(600);
-      if (isSettled()) break;
-      const elements = screen.elements;
-      const signature = elements.map(e => e.text).join('|');
-      const accept = elements.find(e =>
-        /accept and send|approve|confirm|^sign$|sign message/i.test(e.text),
-      );
-      if (accept) {
-        console.log(`[drive] tapping action: ${JSON.stringify(accept.text)}`);
-        await tapAt(accept.x + (accept.w || 0) / 2, accept.y + (accept.h || 0) / 2);
-        lastSignature = '';
+  let lastElements = [];
+  while (!isSettled() && Date.now() < deadline) {
+    await sleep(600);
+    if (isSettled()) break;
+    let elements;
+    try {
+      elements = await pollScreen();
+    } catch (error) {
+      console.log(`[drive] screen poll failed: ${error.message}`);
+      continue;
+    }
+    lastElements = elements;
+    const signature = elements.map(e => e.text).join('|');
+    const accept = elements.find(e =>
+      /accept and send|approve|confirm|^sign$|sign message/i.test(e.text),
+    );
+    if (accept) {
+      console.log(`[drive] tapping action: ${JSON.stringify(accept.text)}`);
+      await tapAt(accept.x + (accept.w || 0) / 2, accept.y + (accept.h || 0) / 2);
+      lastSignature = '';
+      stagnantPolls = 0;
+      continue;
+    }
+    if (signature === lastSignature) {
+      stagnantPolls += 1;
+      if (stagnantPolls >= 4 && elements.length > 0) {
+        console.log('[drive] screen stagnant; pressing both once');
+        await pressButton('both');
         stagnantPolls = 0;
-        continue;
       }
-      if (signature === lastSignature) {
-        stagnantPolls += 1;
-        if (stagnantPolls >= 4) {
-          console.log('[drive] screen stagnant; pressing both once');
-          await pressButton('both');
-          stagnantPolls = 0;
-        }
-      } else {
-        lastSignature = signature;
-        stagnantPolls = 0;
-        if (elements.length > 0) {
-          await pressButton('right');
-        }
+    } else {
+      lastSignature = signature;
+      stagnantPolls = 0;
+      if (elements.length > 0) {
+        await pressButton('right');
       }
     }
-  } finally {
-    stop();
   }
   if (!isSettled()) {
     console.log(
-      `[drive] TIMED OUT; last screen: ${JSON.stringify(screen.elements.map(e => e.text))}`,
+      `[drive] TIMED OUT; last screen: ${JSON.stringify(lastElements.map(e => e.text))}`,
     );
   }
+}
+
+// After driving, a signing promise that still has not settled must fail
+// the test with evidence instead of hanging the job (run 53147083961
+// hung here until cancelled).
+async function awaitSettled(signPromise, isSettled, what) {
+  const outcome = await Promise.race([
+    signPromise.then(
+      value => ({ ok: true, value }),
+      error => ({ ok: false, error }),
+    ),
+    sleep(20_000).then(() => ({ ok: false, timeout: true })),
+  ]);
+  if (outcome.timeout || !isSettled()) {
+    throw new Error(`${what} did not settle after on-device confirmation driving`);
+  }
+  if (!outcome.ok) throw outcome.error;
+  return outcome.value;
 }
 
 before(async () => {
@@ -229,7 +225,7 @@ test('signPersonalMessage confirms on-device and the signature recovers the addr
       settled = true;
     });
   await driveConfirmation(() => settled);
-  const sig = await signPromise;
+  const sig = await awaitSettled(signPromise, () => settled, 'signPersonalMessage');
   const signature = `0x${sig.r}${sig.s}${sig.v.toString(16).padStart(2, '0')}`;
   assert.equal(verifyMessage(message, signature).toLowerCase(), address.toLowerCase());
 });
@@ -261,6 +257,6 @@ test('signTransaction (legacy, 1 wei to self) confirms and recovers the sender',
       settled = true;
     });
   await driveConfirmation(() => settled);
-  const sig = await signPromise;
+  const sig = await awaitSettled(signPromise, () => settled, 'signTransaction');
   assert.ok(sig.r && sig.s && sig.v, 'signature parts present');
 });
