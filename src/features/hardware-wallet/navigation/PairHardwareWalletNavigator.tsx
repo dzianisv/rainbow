@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 
 import { createMaterialTopTabNavigator } from '@react-navigation/material-top-tabs';
 import { useRoute, type RouteProp } from '@react-navigation/native';
-import { useRecoilState } from 'recoil';
+import { useRecoilState, useSetRecoilState } from 'recoil';
 
 import { analytics } from '@/analytics';
 import { SimpleSheet } from '@/components/sheet/SimpleSheet';
@@ -15,7 +15,7 @@ import { NanoXDeviceAnimation } from '../components/NanoXDeviceAnimation';
 import { PairHardwareWalletIntroSheet } from '../screens/PairHardwareWalletIntroSheet';
 import { PairHardwareWalletSearchSheet } from '../screens/PairHardwareWalletSearchSheet';
 import { PairHardwareWalletSigningSheet } from '../screens/PairHardwareWalletSigningSheet';
-import { ledgerImportDeviceIdAtom } from '../state/pairHardwareWalletState';
+import { ledgerConnectionTypeAtom, ledgerImportDeviceIdAtom } from '../state/pairHardwareWalletState';
 
 const Swipe = createMaterialTopTabNavigator();
 
@@ -27,11 +27,13 @@ export function PairHardwareWalletNavigator() {
   const [currentRouteName, setCurrentRouteName] = useState<string>(Routes.PAIR_HARDWARE_WALLET_INTRO_SHEET);
 
   const [deviceId, setDeviceId] = useRecoilState(ledgerImportDeviceIdAtom);
+  const setConnectionType = useSetRecoilState(ledgerConnectionTypeAtom);
 
   // reset navigator state on unmount
   useEffect(() => {
     return () => {
       setDeviceId('');
+      setConnectionType('ble');
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);

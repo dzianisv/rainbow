@@ -17,9 +17,11 @@ import { ledgerErrorHandler, type LEDGER_ERROR_CODES } from '../utils/ledger';
  * React hook used for checking connecting to a ledger device for the first time
  */
 export function useLedgerImport({
+  enabled = true,
   errorCallback,
   successCallback,
 }: {
+  enabled?: boolean;
   successCallback?: (deviceId: string) => void;
   errorCallback?: (errorType: LEDGER_ERROR_CODES) => void;
 }) {
@@ -135,6 +137,7 @@ export function useLedgerImport({
    */
 
   useEffect(() => {
+    if (!enabled) return;
     const asyncFn = async () => {
       logger.debug('[useLedgerImport]: init device polling', {});
 

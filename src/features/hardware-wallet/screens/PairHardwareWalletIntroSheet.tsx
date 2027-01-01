@@ -1,7 +1,10 @@
 import React from 'react';
+import { Platform } from 'react-native';
+
+import { useSetRecoilState } from 'recoil';
 
 import { ButtonPressAnimation } from '@/components/animations/ButtonPressAnimation';
-import { Inset, Stack, Text } from '@/design-system';
+import { Box, Inset, Stack, Text } from '@/design-system';
 import * as i18n from '@/languages';
 import { useNavigation } from '@/navigation/Navigation';
 import Routes from '@/navigation/routesNames';
@@ -9,10 +12,17 @@ import { openInBrowser } from '@/utils/openInBrowser';
 
 import { ActionButton } from '../components/ActionButton';
 import { Layout } from '../components/Layout';
+import { ledgerConnectionTypeAtom, type LedgerConnectionType } from '../state/pairHardwareWalletState';
 import { TRANSLATIONS } from './constants';
 
 export const PairHardwareWalletIntroSheet = () => {
   const { navigate } = useNavigation();
+  const setConnectionType = useSetRecoilState(ledgerConnectionTypeAtom);
+
+  const handlePairPress = (connectionType: LedgerConnectionType) => {
+    setConnectionType(connectionType);
+    navigate(Routes.PAIR_HARDWARE_WALLET_SEARCH_SHEET);
+  };
 
   return (
     <Layout>
@@ -33,7 +43,14 @@ export const PairHardwareWalletIntroSheet = () => {
           </Stack>
         </Stack>
       </Inset>
-      <ActionButton onPress={() => navigate(Routes.PAIR_HARDWARE_WALLET_SEARCH_SHEET)} label={i18n.t(TRANSLATIONS.pair_a_new_ledger)} />
+      <Box width="full">
+        <Stack space="12px">
+          <ActionButton onPress={() => handlePairPress('ble')} label={i18n.t(TRANSLATIONS.pair_a_new_ledger)} />
+          {Platform.OS === 'android' && (
+            <ActionButton onPress={() => handlePairPress('usb')} label={i18n.t(TRANSLATIONS.pair_via_usb)} />
+          )}
+        </Stack>
+      </Box>
     </Layout>
   );
 };

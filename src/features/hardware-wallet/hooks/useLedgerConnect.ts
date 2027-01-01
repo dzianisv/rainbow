@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useRef } from 'react';
 
-import TransportBLE from '@ledgerhq/react-native-hw-transport-ble';
+import type Transport from '@ledgerhq/hw-transport';
 import { useRecoilState, useRecoilValue, useSetRecoilState } from 'recoil';
 
 import { ensureError, logger, RainbowError } from '@/logger';
 
 import { ledgerIsReadyAtom, readyForPollingAtom, triggerPollerCleanupAtom } from '../state/hardwareWalletTxState';
-import { checkLedgerConnection, LEDGER_ERROR_CODES } from '../utils/ledger';
+import { checkLedgerConnection, LEDGER_ERROR_CODES, openLedgerTransport } from '../utils/ledger';
 
 /**
  * Polls a Ledger connection and reconnects after a disconnect until the device is ready.
@@ -22,7 +22,7 @@ export function useLedgerConnect({
   successCallback: (deviceId: string) => void;
   errorCallback?: (errorType: LEDGER_ERROR_CODES) => void;
 }): void {
-  const transport = useRef<TransportBLE | undefined>(undefined);
+  const transport = useRef<Transport | undefined>(undefined);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const isReady = useRecoilValue(ledgerIsReadyAtom);
   const [triggerPollerCleanup, setTriggerPollerCleanup] = useRecoilState(triggerPollerCleanupAtom);
@@ -36,7 +36,7 @@ export function useLedgerConnect({
         logger.debug('[useLedgerConnect]: Device Disconnected - Attempting Reconnect', {});
         transport.current = undefined;
         try {
-          transport.current = await TransportBLE.open(deviceId);
+          transport.current = await openLedgerTransport(deviceId);
           setReadyForPolling(true);
         } catch (error) {
           logger.error(new RainbowError('[useLedgerConnect]: Reconnect Error'), {
@@ -86,7 +86,7 @@ export function useLedgerConnect({
           }
         } else {
           // eslint-disable-next-line require-atomic-updates
-          transport.current = await TransportBLE.open(deviceId);
+          transport.current = await openLedgerTransport(deviceId);
         }
       }, 3000);
     }

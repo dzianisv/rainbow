@@ -194,6 +194,7 @@
     "@json-rpc-tools/utils": "1.7.6",
     "@lavamoat/preinstall-always-fail": "2.0.0",
     "@ledgerhq/hw-app-eth": "6.39.0",
+    "@ledgerhq/react-native-hid": "6.39.0",
     "@ledgerhq/react-native-hw-transport-ble": "6.34.1",
     "@legendapp/list": "2.0.16",
     "@metamask/eth-sig-util": "7.0.3",

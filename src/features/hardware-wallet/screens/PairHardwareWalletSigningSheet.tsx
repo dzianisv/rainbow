@@ -1,7 +1,6 @@
 import React, { useCallback } from 'react';
 import { Alert } from 'react-native';
 
-import TransportBLE from '@ledgerhq/react-native-hw-transport-ble';
 import { useRoute, type RouteProp } from '@react-navigation/native';
 import { useRecoilValue } from 'recoil';
 
@@ -19,7 +18,7 @@ import { openInBrowser } from '@/utils/openInBrowser';
 import { ActionButton } from '../components/ActionButton';
 import { Layout } from '../components/Layout';
 import { ledgerImportDeviceIdAtom } from '../state/pairHardwareWalletState';
-import { checkLedgerConnection, LEDGER_ERROR_CODES } from '../utils/ledger';
+import { checkLedgerConnection, LEDGER_ERROR_CODES, openLedgerTransport } from '../utils/ledger';
 import { TRANSLATIONS } from './constants';
 
 const NUMBER_BOX_SIZE = 28;
@@ -140,7 +139,7 @@ export function PairHardwareWalletSigningSheet() {
         });
       } else {
         logger.error(new RainbowError('[PairHardwareWalletSigningSheet]: Disconnected or Unkown Error'), { errorType });
-        const transport = await TransportBLE.open(deviceId);
+        const transport = await openLedgerTransport(deviceId);
         await checkLedgerConnection({
           transport,
           deviceId,
@@ -155,7 +154,7 @@ export function PairHardwareWalletSigningSheet() {
   );
 
   const handleButtonPress = useCallback(async (): Promise<void> => {
-    const transport = await TransportBLE.open(deviceId);
+    const transport = await openLedgerTransport(deviceId);
     await checkLedgerConnection({
       transport,
       deviceId,

@@ -1,9 +1,43 @@
+import { Platform } from 'react-native';
+
 import AppEth from '@ledgerhq/hw-app-eth';
+import type Transport from '@ledgerhq/hw-transport';
+import TransportHID from '@ledgerhq/react-native-hid';
 import TransportBLE from '@ledgerhq/react-native-hw-transport-ble';
 
 import { getHdPath, WalletLibraryType } from '@/features/wallet/core/walletLibrary';
 import * as i18n from '@/languages';
 import { logger, RainbowError } from '@/logger';
+
+/**
+ * Device id stored for wallets paired over USB (Android only).
+ *
+ * Android USB device ids are per-plug integers and are not stable across
+ * reconnects, and TransportHID.create() always opens the Ledger that is
+ * currently plugged in — so USB wallets are persisted under this sentinel
+ * id instead of a hardware id. BLE wallets keep their BLE device id.
+ */
+export const LEDGER_USB_DEVICE_ID = 'ledger-usb-hid';
+
+export const isLedgerUsbDeviceId = (deviceId: string) => deviceId === LEDGER_USB_DEVICE_ID;
+
+/**
+ * Opens a transport for a stored device id: the wired HID transport for
+ * USB-paired wallets (Android only), the BLE transport otherwise.
+ *
+ * For USB, the native HID module requests the Android USB permission
+ * (system dialog) as part of opening the device; a denial surfaces as a
+ * DisconnectedDevice error and is mapped by ledgerErrorHandler.
+ */
+export const openLedgerTransport = async (deviceId: string): Promise<Transport> => {
+  if (isLedgerUsbDeviceId(deviceId)) {
+    if (Platform.OS !== 'android') {
+      throw new RainbowError('[ledger]: USB Ledger connections are only supported on Android');
+    }
+    return TransportHID.create();
+  }
+  return TransportBLE.open(deviceId);
+};
 
 /**
  * Common Ledger Error Codes
@@ -42,7 +76,7 @@ export const ledgerErrorHandler = (error: Error) => {
 };
 
 export const getEthApp = async (deviceId: string) => {
-  const transport = await TransportBLE.open(deviceId);
+  const transport = await openLedgerTransport(deviceId);
   const eth = new AppEth(transport);
   return eth;
 };
@@ -53,7 +87,7 @@ export const checkLedgerConnection = async ({
   successCallback,
   errorCallback,
 }: {
-  transport: TransportBLE;
+  transport: Transport;
   deviceId: string;
   successCallback?: (deviceId: string) => void;
   errorCallback?: (errorType: LEDGER_ERROR_CODES) => void;

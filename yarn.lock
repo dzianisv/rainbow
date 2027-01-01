@@ -4463,6 +4463,18 @@ __metadata:
   languageName: node
   linkType: hard
 
+"@ledgerhq/devices@npm:8.14.0":
+  version: 8.14.0
+  resolution: "@ledgerhq/devices@npm:8.14.0"
+  dependencies:
+    "@ledgerhq/errors": "npm:^6.33.0"
+    "@ledgerhq/logs": "npm:^6.17.0"
+    rxjs: "npm:7.8.2"
+    semver: "npm:7.7.3"
+  checksum: 10c0/c57a12c8b41e6f34e0de6a79623742869c578f6d55384f22d8104f263d520d71d1abed6dd70b8f730838d70eb40e28d9edd7db619b34ea98714407ea5a9091c5
+  languageName: node
+  linkType: hard
+
 "@ledgerhq/devices@npm:8.4.5":
   version: 8.4.5
   resolution: "@ledgerhq/devices@npm:8.4.5"
@@ -4516,6 +4528,13 @@ __metadata:
   languageName: node
   linkType: hard
 
+"@ledgerhq/errors@npm:^6.33.0":
+  version: 6.37.0
+  resolution: "@ledgerhq/errors@npm:6.37.0"
+  checksum: 10c0/8943569bec9640d7af14498491fc254857a3ec3bf21e841cf51b8bfe7fe9192838e1c854dad646c5264e020b1411df5fca26fc720dab31de539f2712ce6ed217
+  languageName: node
+  linkType: hard
+
 "@ledgerhq/evm-tools@npm:^1.2.3":
   version: 1.2.3
   resolution: "@ledgerhq/evm-tools@npm:1.2.3"
@@ -4561,6 +4580,18 @@ __metadata:
   languageName: node
   linkType: hard
 
+"@ledgerhq/hw-transport@npm:6.35.0":
+  version: 6.35.0
+  resolution: "@ledgerhq/hw-transport@npm:6.35.0"
+  dependencies:
+    "@ledgerhq/devices": "npm:8.14.0"
+    "@ledgerhq/errors": "npm:^6.33.0"
+    "@ledgerhq/logs": "npm:^6.17.0"
+    events: "npm:^3.3.0"
+  checksum: 10c0/214344cbd7bbbc5b96f179017c9c2aef31a2243604a09d084aabe05e325a512f54ff7ecd71319e3a3346c48e95611beb51d85377580e027fa88f3f5550492e08
+  languageName: node
+  linkType: hard
+
 "@ledgerhq/hw-transport@npm:^6.31.4":
   version: 6.31.4
   resolution: "@ledgerhq/hw-transport@npm:6.31.4"
@@ -4599,6 +4630,21 @@ __metadata:
   version: 6.16.0
   resolution: "@ledgerhq/logs@npm:6.16.0"
   checksum: 10c0/f2af7231c578bda193348c2aa23c396967812d542d331628780eebc354363862e99415a9f83a50d3de68668305bd699772c2db469befc7f6931873b94832c0fe
+  languageName: node
+  linkType: hard
+
+"@ledgerhq/react-native-hid@npm:6.39.0":
+  version: 6.39.0
+  resolution: "@ledgerhq/react-native-hid@npm:6.39.0"
+  dependencies:
+    "@ledgerhq/devices": "npm:8.14.0"
+    "@ledgerhq/errors": "npm:^6.33.0"
+    "@ledgerhq/hw-transport": "npm:6.35.0"
+    "@ledgerhq/logs": "npm:^6.17.0"
+    rxjs: "npm:7.8.2"
+  peerDependencies:
+    react-native: "*"
+  checksum: 10c0/ca6a515d34cdae92e1f48bb5e66eea4422ace25b6f92ae0c7e1f25f95fa2aea7b81bccd3434812947055cbc1043d645f3e29631b80a87840bedd6fd89fa06576
   languageName: node
   linkType: hard
 
@@ -9502,6 +9548,7 @@ __metadata:
     "@lavamoat/allow-scripts": "npm:3.0.1"
     "@lavamoat/preinstall-always-fail": "npm:2.0.0"
     "@ledgerhq/hw-app-eth": "npm:6.39.0"
+    "@ledgerhq/react-native-hid": "npm:6.39.0"
     "@ledgerhq/react-native-hw-transport-ble": "npm:6.34.1"
     "@legendapp/list": "npm:2.0.16"
     "@metamask/eth-sig-util": "npm:7.0.3"

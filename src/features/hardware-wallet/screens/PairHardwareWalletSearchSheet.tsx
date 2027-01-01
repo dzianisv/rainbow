@@ -1,6 +1,6 @@
 import React from 'react';
 
-import { useSetRecoilState } from 'recoil';
+import { useRecoilValue, useSetRecoilState } from 'recoil';
 
 import { Box, Inset, Stack, Text } from '@/design-system';
 import * as i18n from '@/languages';
@@ -11,19 +11,32 @@ import { ActionButton } from '../components/ActionButton';
 import { CancelButton } from '../components/CancelButton';
 import { Layout } from '../components/Layout';
 import { useLedgerImport } from '../hooks/useLedgerImport';
-import { ledgerImportDeviceIdAtom } from '../state/pairHardwareWalletState';
+import { useLedgerUsbImport } from '../hooks/useLedgerUsbImport';
+import { ledgerConnectionTypeAtom, ledgerImportDeviceIdAtom } from '../state/pairHardwareWalletState';
 import { TRANSLATIONS } from './constants';
 
 export const PairHardwareWalletSearchSheet = () => {
   const { navigate, goBack } = useNavigation();
   const setDeviceId = useSetRecoilState(ledgerImportDeviceIdAtom);
+  const connectionType = useRecoilValue(ledgerConnectionTypeAtom);
   const [isConnected, setIsConnected] = React.useState(false);
 
-  useLedgerImport({
-    successCallback: deviceId => {
+  const onDeviceFound = React.useCallback(
+    (deviceId: string) => {
       setDeviceId(deviceId);
       setIsConnected(true);
     },
+    [setDeviceId]
+  );
+
+  useLedgerImport({
+    enabled: connectionType === 'ble',
+    successCallback: onDeviceFound,
+  });
+
+  useLedgerUsbImport({
+    enabled: connectionType === 'usb',
+    successCallback: onDeviceFound,
   });
 
   return (
@@ -34,7 +47,9 @@ export const PairHardwareWalletSearchSheet = () => {
             {isConnected ? i18n.t(TRANSLATIONS.device_connected) : i18n.t(TRANSLATIONS.looking_for_devices)}
           </Text>
           <Text align="center" color="labelTertiary" weight="semibold" size="15pt / 135%">
-            {isConnected ? i18n.t(TRANSLATIONS.almost_done) : i18n.t(TRANSLATIONS.make_sure_bluetooth_enabled)}
+            {isConnected
+              ? i18n.t(TRANSLATIONS.almost_done)
+              : i18n.t(connectionType === 'usb' ? TRANSLATIONS.make_sure_usb_connected : TRANSLATIONS.make_sure_bluetooth_enabled)}
           </Text>
         </Stack>
       </Inset>
