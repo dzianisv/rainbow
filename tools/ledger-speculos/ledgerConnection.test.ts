@@ -48,18 +48,59 @@ vi.mock('@ledgerhq/react-native-hw-transport-ble', () => ({
 // them, and the DSN is a syntactically valid but non-routable example so
 // the reporting gate (isLedgerSentryConfigured) is open for the test.
 const mockCaptureException = vi.hoisted(() => vi.fn());
-vi.mock('@sentry/react-native', () => ({
-  captureException: mockCaptureException,
-}));
+vi.mock('@sentry/react-native', async importOriginal => {
+  // Spread the real module (it loads fine in this environment and other
+  // graph modules use more of its surface) and override only the capture
+  // entry point, so tests record events instead of sending them.
+  const actual = (await importOriginal()) as Record<string, unknown>;
+  return { ...actual, captureException: mockCaptureException };
+});
+// Every key any module in the import graph reads from react-native-dotenv
+// must exist on the mock (vitest throws on a missing export); in the real
+// Node test env they are all undefined, so they are undefined here too —
+// except SENTRY_ENDPOINT, which gets a valid-format example DSN.
 vi.mock('react-native-dotenv', () => ({
   SENTRY_ENDPOINT: 'https://public@example.ingest.sentry.io/1',
+  ADDYS_API_KEY: undefined,
+  ADDYS_BASE_URL: undefined,
+  APPSFLYER_DEV_KEY: undefined,
+  ARC_GRAPHQL_API_KEY: undefined,
+  BIVO_ENV: undefined,
+  BIVO_VAULT_ID: undefined,
+  CASH_PLATFORM_API_KEY: undefined,
+  CASH_PLATFORM_BASE_URL: undefined,
+  CLOUDINARY_CLOUD_NAME: undefined,
   ENABLE_DEV_MODE: undefined,
+  ETHERSCAN_API_KEY: undefined,
+  IMGIX_DOMAIN: undefined,
+  IMGIX_TOKEN: undefined,
   IS_TESTING: undefined,
+  LOG_DEBUG: undefined,
+  LOG_LEVEL: undefined,
+  METADATA_BASE_URL: undefined,
+  METADATA_GRAPHQL_API_KEY: undefined,
+  NOTIFICATIONS_API_KEY: undefined,
+  PINATA_API_KEY: undefined,
+  PINATA_API_SECRET: undefined,
+  PINATA_API_URL: undefined,
+  PINATA_GATEWAY_URL: undefined,
+  PLATFORM_API_KEY: undefined,
+  PLATFORM_BASE_URL: undefined,
+  POSTHOG_API_KEY: undefined,
+  POSTHOG_HOST: undefined,
+  RAINBOW_MASTER_KEY: undefined,
   RPC_PROXY_API_KEY_PROD: undefined,
   RPC_PROXY_BASE_URL_PROD: undefined,
+  SECURE_WALLET_HASH_KEY: undefined,
+  SILENCE_EMOJI_WARNINGS: undefined,
+  TOKEN_SEARCH_URL: undefined,
+  WC_PROJECT_ID: undefined,
 }));
-vi.mock('react-native-device-info', () => ({
-  default: {
+vi.mock('react-native-device-info', () => {
+  // Both access styles exist in the graph: default import, namespace
+  // import, and a few named imports — provide the methods at top level
+  // (named exports) and under `default`.
+  const info = {
     getVersion: () => '2.0.53',
     getBuildNumber: () => '333',
     getSystemVersion: () => '15',
@@ -70,8 +111,14 @@ vi.mock('react-native-device-info', () => ({
     getDeviceId: () => 'tokay',
     hasNotch: () => false,
     isEmulator: async () => false,
-  },
-}));
+  };
+  return {
+    ...info,
+    default: info,
+    isPinOrFingerprintSet: async () => false,
+    useIsEmulator: () => ({ isEmulator: false }),
+  };
+});
 const diagnosticsStore = vi.hoisted(() => new Map<string, string>());
 vi.mock('react-native-mmkv', () => ({
   createMMKV: () => ({
