@@ -80,10 +80,6 @@ class Driver:
                     flush=True,
                 )
             return nodes
-
-    def tap_xy(self, x: int, y: int, label: str = ""):
-        print(f"tap-xy: {label!r} @ {x},{y}", flush=True)
-        adb("shell", "input", "tap", str(x), str(y))
         for node in root.iter("node"):
             text = node.get("text") or ""
             desc = node.get("content-desc") or ""
@@ -104,6 +100,10 @@ class Driver:
                 }
             )
         return nodes
+
+    def tap_xy(self, x: int, y: int, label: str = ""):
+        print(f"tap-xy: {label!r} @ {x},{y}", flush=True)
+        adb("shell", "input", "tap", str(x), str(y))
 
     def screenshot(self, name: str):
         self.step_no += 1
