@@ -351,11 +351,12 @@ def main() -> int:
         print("::error::'Device connected / Next' step failed")
         return 1
 
-    # 5. Signing sheet -> "Finish importing". Coordinates are the same
-    # bottom primary-button slot every sheet in this flow uses
-    # (540,2010); the after-finish screenshot + logcat assertion judge
-    # whether it landed.
-    if not step(["finish importing"], (540, 2010), "signing-sheet", timeout=150):
+    # 5. Blind-signing sheet -> "Finish importing". Run 53185318016
+    # photographed this sheet: the button spans y≈2110-2260 at
+    # 1080x2400 (centre ≈2185) — lower than the pair-intro buttons;
+    # the (540,2010) tap landed on empty sheet space and the button
+    # stayed untouched through the assert window.
+    if not step(["finish importing"], (540, 2185), "signing-sheet", timeout=150):
         print("::error::'Finish importing' step failed")
         return 1
 
