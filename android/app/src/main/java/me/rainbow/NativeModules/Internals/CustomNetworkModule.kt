@@ -1,6 +1,7 @@
 package me.rainbow.NativeModules.Internals
 
 import com.facebook.react.modules.network.OkHttpClientFactory
+import com.facebook.react.modules.network.OkHttpClientProvider
 import okhttp3.OkHttpClient
 
 /**
@@ -12,13 +13,29 @@ import okhttp3.OkHttpClient
  * Without it, :app:compile*Kotlin fails with
  * "Unresolved reference 'CustomNetworkModule'".
  *
- * This stub provides the public equivalent: a plain default OkHttpClient,
- * which is exactly what React Native's own default factory builds. Any
- * custom behaviour of upstream's private module (internal endpoints,
- * headers, pinning) is NOT included in fork builds.
+ * v1 of this stub returned `OkHttpClient.Builder().build()`. That CRASHED
+ * THE APP ON STARTUP (release v2.0.53-ledger-usb.6, reproduced in the
+ * emulator smoke workflow, run 53112010835):
+ *
+ *   FATAL EXCEPTION: create_react_context
+ *   Process: me.rainbow
+ *   java.lang.ClassCastException: okhttp3.CookieJar$Companion$NoCookies
+ *     cannot be cast to com.facebook.react.modules.network.CookieJarContainer
+ *       at com.RNFetchBlob.RNFetchBlob.<init>(RNFetchBlob.java:57)
+ *
+ * A plain OkHttpClient's cookieJar is the raw CookieJar.NO_COOKIES singleton,
+ * but RN modules (RNFetchBlob, RN's own NetworkingModule) require the client
+ * to carry RN's CookieJarContainer. React Native's own default factory
+ * (OkHttpClientProvider.createClientBuilder, RN 0.81.6) builds the client
+ * with zero connect/read/write timeouts and a ReactCookieJarContainer.
+ *
+ * So this stub now delegates to that exact default builder: the resulting
+ * client is byte-for-byte the one RN would build if no factory were set at
+ * all. Any custom behaviour of upstream's private module (internal
+ * endpoints, headers, pinning) is NOT included in fork builds.
  */
 class CustomNetworkModule : OkHttpClientFactory {
     override fun createNewNetworkModuleClient(): OkHttpClient {
-        return OkHttpClient.Builder().build()
+        return OkHttpClientProvider.createClientBuilder().build()
     }
 }
