@@ -36,20 +36,38 @@ def adb(*args, check=True, capture=True):
 
 
 class Driver:
-    def __init__(self, out_dir: Path, deadline_s: int = 720):
+    def __init__(self, out_dir: Path, deadline_s: int = 900):
         self.out = out_dir
         self.out.mkdir(parents=True, exist_ok=True)
         self.deadline = time.time() + deadline_s
         self.step_no = 0
+        self._dump_diag_done = False
+        # Stream logcat for the whole run so EVERY exit path (success or
+        # any failure) leaves the device log in the artifacts.
+        self._logcat_fh = open(self.out / "logcat.txt", "wb")
+        self._logcat_proc = subprocess.Popen(
+            ["adb", "logcat", "-v", "time"], stdout=self._logcat_fh
+        )
 
     # ---------- device helpers ----------
     def dump(self) -> list[dict]:
-        adb("shell", "uiautomator", "dump", "/sdcard/dump.xml", check=False)
+        result = adb("shell", "uiautomator", "dump", "/sdcard/dump.xml", check=False)
         xml_text = adb("exec-out", "cat", "/sdcard/dump.xml", check=False)
         nodes = []
         try:
             root = ET.fromstring(xml_text)
         except ET.ParseError:
+            # Diagnose once per run: in runs 53151900212-53158733971 the
+            # app hierarchy NEVER appeared in dumps (only system dialogs
+            # did) — surface WHY (idle-state errors are the classic cause
+            # with always-animating RN screens) instead of guessing.
+            if not self._dump_diag_done:
+                self._dump_diag_done = True
+                print(
+                    f"[drive] dump parse failed: uiautomator said {result.strip()!r}; "
+                    f"xml starts {xml_text[:200]!r}",
+                    flush=True,
+                )
             return nodes
         for node in root.iter("node"):
             text = node.get("text") or ""
@@ -108,6 +126,7 @@ class Driver:
         tap=True is passed via return handling by caller."""
         end = time.time() + timeout
         last_nodes: list[dict] = []
+        last_progress = time.time()
         while time.time() < end and time.time() < self.deadline:
             last_nodes = self.dump()
             node = self.find(last_nodes, candidates, exclude=exclude)
@@ -115,6 +134,20 @@ class Driver:
                 if screenshot_name:
                     self.screenshot(screenshot_name)
                 return node, last_nodes
+            if screenshot_name and time.time() - last_progress > 60:
+                last_progress = time.time()
+                self.screenshot(f"{screenshot_name}-waiting")
+                focused = adb(
+                    "shell",
+                    "dumpsys",
+                    "activity",
+                    "activities",
+                    check=False,
+                )
+                for line in focused.splitlines():
+                    if "ResumedActivity" in line or "mResumedActivity" in line:
+                        print(f"[drive] {line.strip()}", flush=True)
+                        break
             # Dismiss generic system dialogs that block the flow.
             allow = self.find(last_nodes, ["allow", "while using the app", "ok"])
             if allow is not None and allow["label"].strip().lower() in (
@@ -190,7 +223,7 @@ def main() -> int:
 
     # 1. Welcome -> "I already have one"
     node, nodes = driver.wait_for(
-        ["I already have one"], timeout=120, screenshot_name="welcome"
+        ["I already have one"], timeout=300, screenshot_name="welcome"
     )
     if node is None:
         driver.save_dump("fail-welcome", nodes)
