@@ -74,6 +74,20 @@ jobs:
       - name: Install JS dependencies
         run: yarn install --immutable
 
+      - name: Inject extras.json into webview library (fork fix)
+        run: |
+          set -euo pipefail
+          # Rainbow's webview fork (rainbow-react-native-webview) reads
+          # R.raw.extras from its OWN library resources in RNCWebView.java,
+          # but ships no such resource: upstream CI injects the app's
+          # extras.json into the library via Rainbow's private CI scripts
+          # repo. Without it, :react-native-webview:compile*JavaWithJavac
+          # fails with "cannot find symbol: variable raw". Replicate the
+          # injection here with the committed (empty placeholder) extras.json.
+          mkdir -p node_modules/react-native-webview/android/src/main/res/raw
+          cp android/app/src/main/res/raw/extras.json \
+             node_modules/react-native-webview/android/src/main/res/raw/extras.json
+
       - name: Generate sources (GraphQL codegen + networks.json)
         run: |
           set -euo pipefail
@@ -170,6 +184,9 @@ jobs:
           notifications, Crashlytics, Remote Config, Firestore — **will not
           work** in this build. Wallet and Ledger functionality does not depend
           on them.
+          The same applies to the dApp browser's `extras.json` domain
+          allowlist, which upstream injects from a private repo: this build
+          carries the committed empty placeholder, so that allowlist is empty.
 
           ### Install & test (Pixel 9a + Nano S Plus)
           1. Download the APK asset below and install it on the phone
