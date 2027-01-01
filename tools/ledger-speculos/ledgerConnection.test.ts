@@ -23,6 +23,7 @@ import { fileURLToPath } from 'node:url';
 
 import Transport from '@ledgerhq/hw-transport';
 import TransportHID from '@ledgerhq/react-native-hid';
+import { Platform } from 'react-native';
 import { describe, expect, it, vi } from 'vitest';
 
 import { checkLedgerConnection, LEDGER_ERROR_CODES } from '@/features/hardware-wallet/utils/ledger';
@@ -109,6 +110,10 @@ describe.skipIf(!ENABLED)('checkLedgerConnection against Speculos-recorded APDUs
   });
 
   it('derives the USB wallet address from the device, not from the sentinel string', async () => {
+    // The node test setup mocks Platform.OS as 'ios'; USB Ledger
+    // connections are Android-only by design (openLedgerTransport throws
+    // otherwise), so present as Android for this test.
+    (Platform as { OS: string }).OS = 'android';
     const recorded = fixture!.exchanges[0];
     const transport = new FakeTransport(async () => Buffer.from(recorded.response, 'hex'));
     (TransportHID.create as ReturnType<typeof vi.fn>).mockResolvedValue(transport);
