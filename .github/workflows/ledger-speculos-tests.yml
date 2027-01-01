@@ -162,6 +162,16 @@ jobs:
       - name: Install JS dependencies
         run: yarn install --immutable
 
+      - name: Provide networks.json (generated file; fixture copy)
+        run: |
+          # backendNetworksStore imports constants/networks.json, which is
+          # generated at build time and not committed. The deeper Layer-1b
+          # import graph (wallet derivation) reaches that store; the build
+          # workflows use the same committed fixture as their fallback.
+          if [ ! -f src/features/network/constants/networks.json ]; then
+            cp src/features/network/__fixtures__/networks.json src/features/network/constants/networks.json
+          fi
+
       - name: Layer 1b — vitest production-logic tests (fixture replay + blackhole)
         env:
           LEDGER_USB_TESTS: '1'
