@@ -1,0 +1,201 @@
+name: Android Fork Release (Ledger USB)
+
+# Fork-local release workflow for dzianisv/rainbow (see android-fork-pr.yml
+# header for why upstream workflows cannot run on this fork).
+# Follows Den's app-builder §3 release pattern, adapted to a React Native fork:
+# tag push -> assembleRelease -> aapt2 merged-manifest audit -> GitHub Release
+# with the APK attached.
+#
+# Signing: the keystore is GENERATED IN CI on every run and passed to Gradle
+# through the RNEF_UPLOAD_* properties that android/app/build.gradle already
+# supports. The resulting APK is therefore DEBUG-SIGNED class: it is not the
+# Rainbow production key, and a future properly-signed build cannot update
+# over it (uninstall/reinstall required). This is stated in the release notes.
+#
+# Adaptation vs app-builder §3: the tag is <versionName>-ledger-usb.N and is
+# NOT required to equal versionName — that rule binds Den's own apps, not an
+# upstream fork whose version stays upstream's. The aapt audit checks package
+# name, versionName presence, and the USB host feature instead.
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    name: Build release APK and publish GitHub Release
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Java (Temurin 17)
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version-file: '.node-version'
+
+      - name: Enable Corepack (yarn 4 via packageManager)
+        run: |
+          corepack enable
+          corepack prepare yarn@4.13.0 --activate
+          yarn --version
+
+      - name: Install Android SDK packages
+        run: |
+          set -euo pipefail
+          SDKMANAGER="${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$SDKMANAGER" --licenses > /dev/null || true
+          "$SDKMANAGER" "platforms;android-36" "build-tools;36.0.0" "platform-tools" "ndk;27.1.12297006"
+
+      - name: Prepare .env (fork build values)
+        run: |
+          set -euo pipefail
+          cp .env.example .env
+          if ! grep -q '^METADATA_BASE_URL=' .env; then
+            echo 'METADATA_BASE_URL=https://metadata.p.rainbow.me' >> .env
+          fi
+
+      - name: Install JS dependencies
+        run: yarn install --immutable
+
+      - name: Generate sources (GraphQL codegen + networks.json)
+        run: |
+          set -euo pipefail
+          yarn graphql-codegen:install
+          (cd src/graphql && yarn codegen)
+          if ! yarn fetch:networks; then
+            echo "::warning::fetch:networks failed; using committed fixture as networks.json"
+            mkdir -p src/features/network/constants
+            cp src/features/network/__fixtures__/networks.json src/features/network/constants/networks.json
+          fi
+
+      - name: Generate CI keystore (debug-signed)
+        run: |
+          set -euo pipefail
+          keytool -genkeypair -v \
+            -keystore "$RUNNER_TEMP/rainbow-ci.keystore" \
+            -alias rainbow-ci \
+            -keyalg RSA -keysize 2048 -validity 3650 \
+            -storepass androidci -keypass androidci \
+            -dname "CN=Rainbow Fork CI (debug-signed), O=dzianisv, C=US"
+
+      - name: Build release APK
+        working-directory: android
+        env:
+          NODE_OPTIONS: --max-old-space-size=8192
+        run: |
+          ./gradlew assembleRelease --no-daemon --stacktrace \
+            -PRNEF_UPLOAD_STORE_FILE="$RUNNER_TEMP/rainbow-ci.keystore" \
+            -PRNEF_UPLOAD_STORE_PASSWORD=androidci \
+            -PRNEF_UPLOAD_KEY_ALIAS=rainbow-ci \
+            -PRNEF_UPLOAD_KEY_PASSWORD=androidci
+
+      - name: Rename APK
+        id: apk
+        run: |
+          set -euo pipefail
+          VERSION_NAME=$(grep -m1 -oP '^\s*versionName\s+"\K[^"]+' android/app/build.gradle)
+          DEST="rainbow-v${VERSION_NAME}-ledger-usb.apk"
+          cp android/app/build/outputs/apk/release/app-release.apk "$DEST"
+          echo "path=$DEST" >> "$GITHUB_OUTPUT"
+          echo "version_name=$VERSION_NAME" >> "$GITHUB_OUTPUT"
+          ls -la "$DEST"
+
+      - name: aapt2 merged-manifest audit
+        env:
+          APK_PATH: ${{ steps.apk.outputs.path }}
+          VERSION_NAME: ${{ steps.apk.outputs.version_name }}
+        run: |
+          set -euo pipefail
+          AAPT2="${ANDROID_HOME}/build-tools/36.0.0/aapt2"
+          "$AAPT2" dump badging "$APK_PATH" | tee badging.txt
+          grep -q "package: name='me.rainbow'" badging.txt \
+            || { echo "::error::package name is not me.rainbow"; exit 1; }
+          grep -q "versionName='${VERSION_NAME}'" badging.txt \
+            || { echo "::error::versionName mismatch vs android/app/build.gradle"; exit 1; }
+          grep -q "android.hardware.usb.host" badging.txt \
+            || { echo "::error::USB host feature missing from merged manifest"; exit 1; }
+          echo "aapt audit passed: me.rainbow, versionName ${VERSION_NAME}, android.hardware.usb.host present"
+
+      - name: Write release notes
+        env:
+          TAG: ${{ github.ref_name }}
+          VERSION_NAME: ${{ steps.apk.outputs.version_name }}
+        run: |
+          cat > release-notes.md <<'EOF'
+          ## Rainbow fork — Ledger USB-C on Android
+
+          Unofficial fork of Rainbow (rainbow-me/rainbow, GPL-3.0) that adds the
+          one thing upstream mobile wallets don't ship: **wired Ledger support
+          on Android**.
+
+          ### What this fork adds
+          - Pair a Ledger over a **USB-C cable** on Android — including the
+            USB-only **Nano S / Nano S Plus**, which have no Bluetooth and are
+            excluded from every mainstream mobile wallet.
+          - New "Pair via USB cable" option next to the existing Bluetooth
+            pairing (Android only). Signing reuses Rainbow's existing
+            `hw-app-eth` path via Ledger's `@ledgerhq/react-native-hid`
+            transport; the Android USB permission dialog is handled by the
+            transport's native module.
+          - **Bluetooth (BLE) pairing is unchanged.**
+
+          ### ⚠️ Signing — read before installing
+          This APK is **debug-signed with a keystore generated in CI**. It is
+          NOT signed with Rainbow's production key. A future properly-signed
+          build **cannot update over this install — you will have to
+          uninstall and reinstall**, and uninstalling wipes the app's local
+          data (watch-only addresses and settings; your Ledger keys never
+          leave the device).
+
+          ### ⚠️ Dummy Firebase config
+          This build ships a **dummy `google-services.json`** (upstream injects
+          the real one from a private repo). Firebase features — push
+          notifications, Crashlytics, Remote Config, Firestore — **will not
+          work** in this build. Wallet and Ledger functionality does not depend
+          on them.
+
+          ### Install & test (Pixel 9a + Nano S Plus)
+          1. Download the APK asset below and install it on the phone
+             (allow installs from your browser/files app when prompted).
+          2. Open Rainbow → Add Wallet → Pair a new Ledger → **Pair via USB cable**.
+          3. Plug in the Nano S Plus over USB-C, unlock it with the PIN, and
+             open the **Ethereum app** on the device until it shows ready.
+          4. Allow the Android USB permission dialog when it appears, then
+             finish the import — the Ledger account should appear.
+          5. Send a small test transaction and confirm the signature request
+             on the Ledger over the cable.
+          6. Sanity check: unplug/replug mid-flow (the error sheet should
+             recover), and confirm BLE pairing with a Nano X still works.
+
+          Not affiliated with Rainbow or Ledger. Built from the fork branch
+          `feat/ledger-usb-android`.
+          EOF
+          {
+            echo ""
+            echo "---"
+            echo "Tag: \`${TAG}\` · versionName: \`${VERSION_NAME}\` · Commit: \`${GITHUB_SHA}\`"
+          } >> release-notes.md
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: ${{ steps.apk.outputs.path }}
+          body_path: release-notes.md
+          fail_on_unmatched_files: true

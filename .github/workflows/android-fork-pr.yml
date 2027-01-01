@@ -1,0 +1,104 @@
+name: Android Fork PR (Ledger USB)
+
+# Fork-local CI for dzianisv/rainbow.
+# Upstream workflows (ci.yml, android-play-store.yml, android-e2e.yml) cannot run
+# on this fork: they require Rainbow-org Blacksmith runners and private
+# deploy-key secrets (rainbow-env / CI scripts repos). This workflow mirrors
+# Den's app-builder §3 pattern on stock GitHub runners instead:
+# ubuntu-latest, Temurin 17, setup-gradle caching, SDK 36 / build-tools 36.0.0.
+
+on:
+  push:
+    branches:
+      - feat/ledger-usb-android
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-fork-pr-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-debug:
+    name: Build debug APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Java (Temurin 17)
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version-file: '.node-version'
+
+      - name: Enable Corepack (yarn 4 via packageManager)
+        run: |
+          corepack enable
+          corepack prepare yarn@4.13.0 --activate
+          yarn --version
+
+      - name: Install Android SDK packages
+        run: |
+          set -euo pipefail
+          SDKMANAGER="${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$SDKMANAGER" --licenses > /dev/null || true
+          "$SDKMANAGER" "platforms;android-36" "build-tools;36.0.0" "platform-tools" "ndk;27.1.12297006"
+
+      - name: Prepare .env (fork build values)
+        run: |
+          set -euo pipefail
+          # Upstream injects .env from the private rainbow-env repo. The fork
+          # builds from the committed example instead, plus the metadata host
+          # that src/graphql/config.js already uses publicly.
+          cp .env.example .env
+          if ! grep -q '^METADATA_BASE_URL=' .env; then
+            echo 'METADATA_BASE_URL=https://metadata.p.rainbow.me' >> .env
+          fi
+
+      - name: Install JS dependencies
+        run: yarn install --immutable
+
+      - name: Generate sources (GraphQL codegen + networks.json)
+        run: |
+          set -euo pipefail
+          # src/graphql/__generated__/ is not committed; the app imports it.
+          # Skip scripts/graph-ens-key.sh (needs a private TheGraph API key):
+          # codegen runs against the public schema URLs in src/graphql/config.js.
+          yarn graphql-codegen:install
+          (cd src/graphql && yarn codegen)
+          # src/features/network/constants/networks.json is build-time data,
+          # fetched from the metadata backend; fall back to the committed
+          # test fixture (same response shape) if the fetch fails.
+          if ! yarn fetch:networks; then
+            echo "::warning::fetch:networks failed; using committed fixture as networks.json"
+            mkdir -p src/features/network/constants
+            cp src/features/network/__fixtures__/networks.json src/features/network/constants/networks.json
+          fi
+
+      - name: Build debug APK
+        working-directory: android
+        env:
+          NODE_OPTIONS: --max-old-space-size=8192
+        run: ./gradlew assembleDebug --no-daemon --stacktrace
+
+      - name: Upload debug APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: rainbow-debug-apk
+          path: android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 30
