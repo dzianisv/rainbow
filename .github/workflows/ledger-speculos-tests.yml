@@ -1,0 +1,181 @@
+name: Ledger Speculos Tests (Fork)
+
+# Automated tests for the fork's Ledger USB feature that need NO physical
+# hardware — Den's order after the .9 "Finish importing" hang reached his
+# phone untested. Two layers run in this one job (see
+# tools/ledger-speculos/README.md and IMPLEMENTATION_NOTES.md §9):
+#
+#   Layer 1a — a standalone Node harness drives a REAL Ethereum app
+#   (LedgerHQ/app-ethereum, pinned release, built for Nano S Plus) running
+#   in Ledger's Speculos emulator, using the app's exact LedgerJS versions
+#   (hw-app-eth 6.39.0 / hw-transport 6.35.0): getAddress at the fork's
+#   derivation path, personal-message signing and legacy-tx signing with
+#   on-device confirmation via Speculos' REST button API. The harness
+#   records the raw getAddress APDU bytes as a fixture.
+#
+#   Layer 1b — the repo's vitest suite replays that fixture through the
+#   app's REAL checkLedgerConnection (src/features/hardware-wallet/utils/
+#   ledger.ts): success on the recorded response, NO_ETH_APP on status
+#   0x6511, and — the .9 regression, encoded forever — a transport that
+#   never answers must fail as DISCONNECTED inside the 15 s timeout
+#   instead of hanging.
+#
+# Nothing here touches the release workflows or the release build.
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - feat/ledger-usb-android
+    paths:
+      - 'src/features/hardware-wallet/**'
+      - 'tools/ledger-speculos/**'
+      - '.github/workflows/ledger-speculos-tests.yml'
+  pull_request:
+    paths:
+      - 'src/features/hardware-wallet/**'
+      - 'tools/ledger-speculos/**'
+      - '.github/workflows/ledger-speculos-tests.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ledger-speculos-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # BIP39's canonical test mnemonic. TEST ONLY — this seed is public and
+  # must never hold real funds. Speculos is started with it and the harness
+  # derives the expected address from it independently (ethers).
+  TEST_SEED: 'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about'
+  SPECULOS_APDU_PORT: '40000'
+  SPECULOS_API_URL: 'http://127.0.0.1:5000'
+  APP_ETHEREUM_VERSION: '1.24.0'
+
+jobs:
+  speculos:
+    name: Speculos integration + production-logic tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+
+    steps:
+      - name: Checkout fork
+        uses: actions/checkout@v4
+
+      - name: Checkout LedgerHQ/app-ethereum (pinned)
+        uses: actions/checkout@v4
+        with:
+          repository: LedgerHQ/app-ethereum
+          ref: ${{ env.APP_ETHEREUM_VERSION }}
+          submodules: recursive
+          path: app-ethereum
+
+      - name: Build the Ethereum app for Nano S Plus
+        run: |
+          set -euo pipefail
+          docker run --rm -v "$PWD/app-ethereum:/app" \
+            ghcr.io/ledgerhq/ledger-app-builder/ledger-app-builder:latest \
+            bash -c 'cd /app && SDK="${NANOSP_SDK:-${NANOS2_SDK:-}}" && \
+              echo "building with BOLOS_SDK=$SDK" && \
+              BOLOS_SDK="$SDK" make -j"$(nproc)"'
+          ELF=$(find app-ethereum -name 'app.elf' | head -1)
+          if [ -z "$ELF" ]; then
+            echo "::error::app.elf not produced by the app-ethereum build"
+            find app-ethereum -name '*.elf' | head
+            exit 1
+          fi
+          echo "built $ELF"
+          mkdir -p speculos-apps
+          cp "$ELF" speculos-apps/app.elf
+
+      - name: Start Speculos (Nano S Plus, test seed)
+        run: |
+          set -euo pipefail
+          docker pull ghcr.io/ledgerhq/speculos:latest
+          docker image inspect ghcr.io/ledgerhq/speculos:latest \
+            --format 'speculos image digest: {{index .RepoDigests 0}}'
+          docker run -d --name speculos \
+            -v "$PWD/speculos-apps:/speculos/apps" \
+            -p 5000:5000 -p 40000:40000 \
+            ghcr.io/ledgerhq/speculos:latest \
+            --display headless --api-port 5000 --apdu-port 40000 \
+            --model nanosp --seed "$TEST_SEED" apps/app.elf
+          for i in $(seq 1 30); do
+            if curl -sf -o /dev/null http://127.0.0.1:5000/screenshot; then
+              echo "speculos API up after ${i} tries"
+              break
+            fi
+            if [ "$i" = "30" ]; then
+              echo "::error::speculos did not come up"
+              docker logs speculos
+              exit 1
+            fi
+            sleep 3
+          done
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version-file: '.node-version'
+
+      - name: Layer 1a — Speculos integration harness
+        working-directory: tools/ledger-speculos
+        run: |
+          npm ci
+          npm test
+
+      - name: Show recorded fixture
+        run: cat tools/ledger-speculos/fixtures/getAddress.fixture.json
+
+      - name: Enable Corepack (yarn 4 via packageManager)
+        run: |
+          corepack enable
+          corepack prepare yarn@4.13.0 --activate
+          yarn --version
+
+      - name: Prepare .env (fork build values)
+        run: |
+          set -euo pipefail
+          cp .env.example .env
+          if ! grep -q '^METADATA_BASE_URL=' .env; then
+            echo 'METADATA_BASE_URL=https://metadata.p.rainbow.me' >> .env
+          fi
+          for key in \
+            RAINBOW_RELAY_QUOTE_SIGNER \
+            RAINBOW_RELAY_GO_BACKEND_QUOTE_SIGNER \
+            RAINBOW_RELAY_URL \
+            RAINBOW_RELAY_API_KEY \
+            PLATFORM_BASE_URL \
+            PLATFORM_API_KEY ; do
+            case "$key" in
+              *QUOTE_SIGNER) val="0x0000000000000000000000000000000000000000" ;;
+              RAINBOW_RELAY_URL) val="https://relay.invalid" ;;
+              PLATFORM_BASE_URL) val="https://platform.invalid" ;;
+              *) val="fork-placeholder" ;;
+            esac
+            if ! grep -q "^${key}=" .env; then
+              echo "${key}=${val}" >> .env
+            fi
+          done
+
+      - name: Install JS dependencies
+        run: yarn install --immutable
+
+      - name: Layer 1b — vitest production-logic tests (fixture replay + blackhole)
+        env:
+          LEDGER_USB_TESTS: '1'
+        run: yarn test tools/ledger-speculos/ledgerConnection.test.ts
+
+      - name: Dump Speculos logs on failure
+        if: failure()
+        run: docker logs speculos || true
+
+      - name: Upload fixtures
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ledger-speculos-fixtures
+          path: tools/ledger-speculos/fixtures/
+          if-no-files-found: warn
+          retention-days: 30
