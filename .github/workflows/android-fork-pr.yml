@@ -79,16 +79,21 @@ jobs:
           # the app boots, but Rainbow relay/platform backend features
           # (swap quotes via Rainbow's relay) do not work in this build.
           # Disclosed in the release notes.
-          for kv in \
-            'RAINBOW_RELAY_QUOTE_SIGNER=0x0000000000000000000000000000000000000000' \
-            'RAINBOW_RELAY_GO_BACKEND_QUOTE_SIGNER=0x0000000000000000000000000000000000000000' \
-            'RAINBOW_RELAY_URL=https://relay.invalid' \
-            'RAINBOW_RELAY_API_KEY=<redacted>' \
-            'PLATFORM_BASE_URL=https://platform.invalid' \
-            'PLATFORM_API_KEY=<redacted>' ; do
-            key="${kv%%=*}"
+          for key in \
+            RAINBOW_RELAY_QUOTE_SIGNER \
+            RAINBOW_RELAY_GO_BACKEND_QUOTE_SIGNER \
+            RAINBOW_RELAY_URL \
+            RAINBOW_RELAY_API_KEY \
+            PLATFORM_BASE_URL \
+            PLATFORM_API_KEY ; do
+            case "$key" in
+              *QUOTE_SIGNER) val="0x0000000000000000000000000000000000000000" ;;
+              RAINBOW_RELAY_URL) val="https://relay.invalid" ;;
+              PLATFORM_BASE_URL) val="https://platform.invalid" ;;
+              *) val="fork-placeholder" ;;
+            esac
             if ! grep -q "^${key}=" .env; then
-              echo "$kv" >> .env
+              echo "${key}=${val}" >> .env
             fi
           done
 
