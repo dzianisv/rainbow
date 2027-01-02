@@ -32,6 +32,8 @@ export function useLedgerImport({
   const handleCleanUp = () => {
     observer?.current?.unsubscribe();
     listener?.current?.unsubscribe();
+    observer.current = undefined;
+    listener.current = undefined;
   };
   /**
    * Handles local error handling for useLedgerStatusCheck
@@ -154,10 +156,15 @@ export function useLedgerImport({
 
     asyncFn();
 
-    // cleanup
+    // cleanup — runs on unmount AND when `enabled` flips off (e.g. the user
+    // switches the pairing sheet from Bluetooth to USB): the BLE observer and
+    // listener must be torn down, never left polling in the background. A
+    // leaked BLE listener keeps hitting react-native-ble-plx, whose Android
+    // error path used to crash the app (see
+    // patches/react-native-ble-plx+3.4.0.patch).
     return () => {
       handleCleanUp();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [enabled, searchAndPair]);
 }

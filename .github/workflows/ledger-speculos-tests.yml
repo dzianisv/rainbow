@@ -194,8 +194,10 @@ jobs:
           LEDGER_USB_TESTS: '1'
         # The diagnostics logger unit test rides along in the same step:
         # it is this feature's other vitest suite and no other fork
-        # workflow runs the repo's unit tests.
-        run: yarn test tools/ledger-speculos/ledgerConnection.test.ts src/features/hardware-wallet/utils/ledgerDiagnostics.test.ts
+        # workflow runs the repo's unit tests. The useLedgerImport native
+        # test (BLE lifecycle regression for the .12 crash) rides along
+        # too — it runs in the repo's native vitest project.
+        run: yarn test tools/ledger-speculos/ledgerConnection.test.ts src/features/hardware-wallet/utils/ledgerDiagnostics.test.ts src/features/hardware-wallet/hooks/useLedgerImport.native.test.tsx
 
       - name: Dump Speculos logs on failure
         if: failure()

@@ -15,6 +15,23 @@ import { useLedgerUsbImport } from '../hooks/useLedgerUsbImport';
 import { ledgerConnectionTypeAtom, ledgerImportDeviceIdAtom } from '../state/pairHardwareWalletState';
 import { TRANSLATIONS } from './constants';
 
+// Each search hook lives in its own wrapper component so that ONLY the
+// active connection type's hook is ever mounted. Mounting both hooks and
+// gating them with `enabled` left the BLE observer/listener alive after a
+// switch to USB (the tab navigator keeps visited screens mounted), and the
+// leaked BLE polling crashed the app inside react-native-ble-plx during USB
+// pairing. Conditional mounting unmounts the inactive hook, which runs its
+// effect cleanup and tears the transport down.
+const BleDeviceSearch = ({ onDeviceFound }: { onDeviceFound: (deviceId: string) => void }) => {
+  useLedgerImport({ enabled: true, successCallback: onDeviceFound });
+  return null;
+};
+
+const UsbDeviceSearch = ({ onDeviceFound }: { onDeviceFound: (deviceId: string) => void }) => {
+  useLedgerUsbImport({ enabled: true, successCallback: onDeviceFound });
+  return null;
+};
+
 export const PairHardwareWalletSearchSheet = () => {
   const { navigate, goBack } = useNavigation();
   const setDeviceId = useSetRecoilState(ledgerImportDeviceIdAtom);
@@ -29,18 +46,9 @@ export const PairHardwareWalletSearchSheet = () => {
     [setDeviceId]
   );
 
-  useLedgerImport({
-    enabled: connectionType === 'ble',
-    successCallback: onDeviceFound,
-  });
-
-  useLedgerUsbImport({
-    enabled: connectionType === 'usb',
-    successCallback: onDeviceFound,
-  });
-
   return (
     <Layout>
+      {connectionType === 'usb' ? <UsbDeviceSearch onDeviceFound={onDeviceFound} /> : <BleDeviceSearch onDeviceFound={onDeviceFound} />}
       <Inset horizontal="36px">
         <Stack alignHorizontal="center" space="20px">
           <Text align="center" color="label" weight="bold" size="26pt">
